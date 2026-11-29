@@ -90,7 +90,6 @@ export default {
   menu_quick_skip: "Szybkie szukanie pomijania (Serial)",
   menu_deep_skip: "Głębokie szukanie pomijania (Serial)",
   auth_whos_watching: "Kto ogląda?",
-  auth_classic_signin: "Użyj klasycznego logowania",
   auth_forgot_password: "Nie pamiętasz hasła?",
   auth_reset_password: "Zresetuj hasło",
   auth_send_reset_code: "Wyślij kod resetowania",

@@ -1,6 +1,6 @@
 import './runtime/socketAuth.js';
 import { t, loadDisplayLanguage } from './runtime/i18n.js';
-import { isAuthenticated, loginScreenBypassed, clearSession } from './runtime/auth.js';
+import { isAuthenticated, clearSession } from './runtime/auth.js';
 import {
   getUserViews,
   getCollections,
@@ -586,11 +586,6 @@ async function runSync() {
     await languageReady;
     if (!isAuthenticated()) {
       lastRenderedRouteKey = null;
-      if (loginScreenBypassed()) {
-        await teardownActiveScreen();
-        hide();
-        return;
-      }
       await renderUnauthenticated();
       return;
     }

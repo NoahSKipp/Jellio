@@ -245,25 +245,6 @@ function buildAuthHeaderForToken(token) {
   return 'MediaBrowser ' + parts.join(', ');
 }
 
-const BYPASS_KEY = STORAGE_PREFIX + 'loginBypass';
-
-export function bypassLoginScreen() {
-  try {
-    window.sessionStorage.setItem(BYPASS_KEY, '1');
-  } catch (err) {
-    // Not remembered, the caller still stops rendering the custom
-    // screen for this one call either way.
-  }
-}
-
-export function loginScreenBypassed() {
-  try {
-    return window.sessionStorage.getItem(BYPASS_KEY) === '1';
-  } catch (err) {
-    return false;
-  }
-}
-
 export async function quickSignIn(userId) {
   const remembered = readRemembered();
   const entry = remembered[userId];

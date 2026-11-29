@@ -90,7 +90,6 @@ export default {
   menu_quick_skip: "Búsqueda rápida de saltos (Serie)",
   menu_deep_skip: "Búsqueda profunda de saltos (Serie)",
   auth_whos_watching: "¿Quién está viendo?",
-  auth_classic_signin: "Usar inicio clásico",
   auth_forgot_password: "¿Olvidaste tu contraseña?",
   auth_reset_password: "Restablecer contraseña",
   auth_send_reset_code: "Enviar código de restablecimiento",

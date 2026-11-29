@@ -90,7 +90,6 @@ export default {
   menu_quick_skip: "Busca rápida de pulos (Série)",
   menu_deep_skip: "Busca detalhada de pulos (Série)",
   auth_whos_watching: "Quem está assistindo?",
-  auth_classic_signin: "Usar login clássico",
   auth_forgot_password: "Esqueceu a senha?",
   auth_reset_password: "Redefinir senha",
   auth_send_reset_code: "Enviar código de redefinição",

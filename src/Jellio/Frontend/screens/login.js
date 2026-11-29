@@ -4,7 +4,6 @@ import {
   getRememberedUsers,
   forgetRememberedUser,
   quickSignIn,
-  bypassLoginScreen,
   getPublicUsers,
   pruneHiddenRememberedUsers,
   requestPasswordReset,
@@ -20,16 +19,6 @@ const landingHash = /^#\/(item|books|read|listen)\b/.test(window.location.hash) 
 function completeSignIn() {
   navigateTo(landingHash || '#/home');
   document.dispatchEvent(new CustomEvent('jellio:session-captured'));
-}
-
-function buildBypassLink() {
-  const link = el('button', 'jellio-login-cancel', t('auth_classic_signin'));
-  link.type = 'button';
-  link.addEventListener('click', function () {
-    bypassLoginScreen();
-    document.dispatchEvent(new CustomEvent('jellio:session-captured'));
-  });
-  return link;
 }
 
 function buildManualForm(options) {
@@ -431,7 +420,6 @@ function renderProfilePicker(container, remembered, publicUsers, onlineIds) {
         },
       }),
     );
-    container.appendChild(buildBypassLink());
   }
 
   const rememberedIds = Object.keys(remembered);
@@ -481,7 +469,6 @@ function renderProfilePicker(container, remembered, publicUsers, onlineIds) {
   );
 
   container.appendChild(grid);
-  container.appendChild(buildBypassLink());
 }
 
 export async function renderLogin(root) {

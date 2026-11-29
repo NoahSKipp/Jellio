@@ -90,7 +90,6 @@ export default {
   menu_quick_skip: "Schnellsuche nach Skip-Marken (Serie)",
   menu_deep_skip: "Tiefensuche nach Skip-Marken (Serie)",
   auth_whos_watching: "Wer schaut zu?",
-  auth_classic_signin: "Klassische Anmeldung verwenden",
   auth_forgot_password: "Passwort vergessen?",
   auth_reset_password: "Passwort zurücksetzen",
   auth_send_reset_code: "Zurücksetzungscode senden",

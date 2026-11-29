@@ -108,7 +108,6 @@ const STRINGS = {
     menu_quick_skip: "Quick Skip Search (Show)",
     menu_deep_skip: "Deep Skip Search (Show)",
     auth_whos_watching: "Who’s watching?",
-    auth_classic_signin: "Use classic sign-in",
     auth_forgot_password: "Forgot password?",
     auth_reset_password: "Reset password",
     auth_send_reset_code: "Send reset code",

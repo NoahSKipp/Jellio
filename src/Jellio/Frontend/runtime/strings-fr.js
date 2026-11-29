@@ -90,7 +90,6 @@ export default {
   menu_quick_skip: "Recherche rapide de saut (Série)",
   menu_deep_skip: "Recherche approfondie de saut (Série)",
   auth_whos_watching: "Qui regarde ?",
-  auth_classic_signin: "Connexion classique",
   auth_forgot_password: "Mot de passe oublié ?",
   auth_reset_password: "Réinitialiser le mot de passe",
   auth_send_reset_code: "Envoyer le code de réinitialisation",
