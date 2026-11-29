@@ -5,6 +5,26 @@ export { shouldShowChangelogNotification, hasSeenLatestChangelog, markLatestChan
 // LATEST_BIG_CHANGELOG_VERSION in runtime/changelogState.js.
 export const CHANGELOG_RELEASES = [
   {
+    "version": "1.117.0",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.117.0",
+    "summary": "Quick Connect on the Jellio login, and a forgot password address you can point at your own identity provider.",
+    "highlights": [
+      {
+        "title": "Quick Connect Sign-In",
+        "description": "The login screen now has a Use Quick Connect button. It shows a code to enter on a device that is already signed in, and signs you in as soon as it is approved. It only appears when Quick Connect is turned on in Jellyfin."
+      },
+      {
+        "title": "Your Own Forgot Password Page",
+        "description": "Admins can set a Forgot password URL in the plugin settings, for example an Authentik recovery flow. When it is set, Forgot password opens that address instead of Jellyfin's reset code, in the web app, Jellio TV and Jellio Android. Leave it empty to keep Jellyfin's reset code."
+      },
+      {
+        "title": "Classic Sign-In Link Removed",
+        "description": "The link to Jellyfin's own login page is gone, since Quick Connect now works on the Jellio login."
+      }
+    ]
+  },
+  {
     "version": "1.116.0",
     "title": "What's New in Jellio",
     "subtitle": "Version 1.116.0",
