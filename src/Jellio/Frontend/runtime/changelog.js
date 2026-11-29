@@ -5,6 +5,18 @@ export { shouldShowChangelogNotification, hasSeenLatestChangelog, markLatestChan
 // LATEST_BIG_CHANGELOG_VERSION in runtime/changelogState.js.
 export const CHANGELOG_RELEASES = [
   {
+    "version": "1.116.0",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.116.0",
+    "summary": "Playback left paused for hours now ends on its own, so old sessions stop showing as active.",
+    "highlights": [
+      {
+        "title": "Idle Sessions End on Their Own",
+        "description": "A session paused on the same title for more than four hours is now ended by the server. Your place in the title is kept, nothing is marked as watched, and it stops appearing in Now Watching. Nobody is signed out, and pressing play again simply starts a fresh session."
+      }
+    ]
+  },
+  {
     "version": "1.115.1",
     "title": "What's New in Jellio",
     "subtitle": "Version 1.115.1",
