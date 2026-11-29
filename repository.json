@@ -8,6 +8,14 @@
     "owner": "NoahSKipp",
     "versions": [
       {
+        "changelog": "## [1.116.0] - 2026-11-29\n\n### 🚀 Features\n\n- *(sessions)* Add stale paused session tracking logic\n- *(sessions)* End playback state of sessions paused for hours\n\n### 🐛 Bug Fixes\n\n- *(sessions)* Import the session model namespace for PlaybackStopInfo\n\n### 📚 Documentation\n\n- *(changelog)* Add What's New entry for 1.116.0\n",
+        "checksum": "383ec6c6e25c69ca51e0b7b1f948c2cf",
+        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.116.0/jellio_1.116.0.0.zip",
+        "targetAbi": "10.11.11.0",
+        "timestamp": "2026-11-29T22:49:30Z",
+        "version": "1.116.0"
+      },
+      {
         "changelog": "## [1.115.1] - 2026-11-28\n\n### 🐛 Bug Fixes\n\n- *(player)* Show end screen recommendations only for finished titles\n- *(player)* Stop clipping the focus ring on the end screen recommendations\n\n### 📚 Documentation\n\n- *(changelog)* Add What's New entries for 1.115.0 and 1.115.1\n\n### ⚡ Performance\n\n- *(player)* Preload end screen recommendations during playback\n",
         "checksum": "26481acb8fbc681ff411c86a12556180",
         "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.115.1/jellio_1.115.1.0.zip",
@@ -238,14 +246,6 @@
         "targetAbi": "10.11.11.0",
         "timestamp": "2026-11-07T03:36:20Z",
         "version": "1.107.2"
-      },
-      {
-        "changelog": "- Isolate Coming Soon series schedules from per-user watch progress to prevent cross-user cache poisoning\n- Advance Coming Soon to the next upcoming episode in the season for currently airing shows\n- Fix multi-page Gelato Discover delegation, reflection signatures, and localized genre mappings in GenreCache\n- Fix full row modal and horizontal row pagination offsets, offline download byte progress persistence, and offline player arrow key seeking",
-        "checksum": "b906ed84febcf516dbe3fee9b3e62277",
-        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.107.1/jellio_1.107.1.0.zip",
-        "targetAbi": "10.11.11.0",
-        "timestamp": "2026-11-07T02:20:40Z",
-        "version": "1.107.1"
       }
     ]
   }
