@@ -8,6 +8,14 @@
     "owner": "NoahSKipp",
     "versions": [
       {
+        "changelog": "## [1.117.0] - 2026-11-29\n\n### 🚀 Features\n\n- *(web)* Add Quick Connect sign-in to the login screen\n- *(auth)* Add a forgot password URL setting for the login screen\n\n### 📚 Documentation\n\n- *(changelog)* Add What's New entry for 1.117.0\n\n### 🚜 Refactor\n\n- *(web)* Remove the classic sign-in link from the login screen\n",
+        "checksum": "450dc716e3e85584f5d9c8e568a894b0",
+        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.117.0/jellio_1.117.0.0.zip",
+        "targetAbi": "10.11.11.0",
+        "timestamp": "2026-11-29T23:35:48Z",
+        "version": "1.117.0"
+      },
+      {
         "changelog": "## [1.116.0] - 2026-11-29\n\n### 🚀 Features\n\n- *(sessions)* Add stale paused session tracking logic\n- *(sessions)* End playback state of sessions paused for hours\n\n### 🐛 Bug Fixes\n\n- *(sessions)* Import the session model namespace for PlaybackStopInfo\n\n### 📚 Documentation\n\n- *(changelog)* Add What's New entry for 1.116.0\n",
         "checksum": "383ec6c6e25c69ca51e0b7b1f948c2cf",
         "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.116.0/jellio_1.116.0.0.zip",
@@ -238,14 +246,6 @@
         "targetAbi": "10.11.11.0",
         "timestamp": "2026-11-07T14:35:18Z",
         "version": "1.107.3"
-      },
-      {
-        "changelog": "**Full Changelog**: https://github.com/NoahSKipp/Jellio/compare/1.107.1...1.107.2",
-        "checksum": "e11b06a6e5e49c172aa0dfbf188999ad",
-        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.107.2/jellio_1.107.2.0.zip",
-        "targetAbi": "10.11.11.0",
-        "timestamp": "2026-11-07T03:36:20Z",
-        "version": "1.107.2"
       }
     ]
   }
