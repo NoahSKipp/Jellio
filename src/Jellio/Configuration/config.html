@@ -382,6 +382,18 @@
               </div>
             </div>
 
+            <h3>Login</h3>
+            <div class="inputContainer">
+              <label class="inputLabel" for="txtForgotPasswordUrl">Forgot password URL</label>
+              <input is="emby-input" type="url" id="txtForgotPasswordUrl" autocomplete="off"
+                placeholder="https://auth.example.com/if/flow/recovery/" />
+              <div class="fieldDescription">
+                Optional. When set, Forgot password on the Jellio login opens this address (for example
+                Authentik's recovery flow) instead of Jellyfin's reset code. Leave empty to keep
+                Jellyfin's reset code.
+              </div>
+            </div>
+
             <h3>DeepL (Book Reader Translation)</h3>
             <div class="inputContainer">
               <label class="inputLabel" for="txtDeepLApiKey">DeepL API Key</label>
@@ -939,6 +951,7 @@
           document.querySelector('#txtChaptarrUrl').value = withDefault(config.ChaptarrUrl, '');
           document.querySelector('#txtChaptarrApiKey').value = withDefault(config.ChaptarrApiKey, '');
           document.querySelector('#txtDeepLApiKey').value = withDefault(config.DeepLApiKey, '');
+          document.querySelector('#txtForgotPasswordUrl').value = withDefault(config.ForgotPasswordUrl, '');
           document.querySelector('#txtAniListClientId').value = withDefault(config.AniListClientId, '');
           document.querySelector('#txtMyAnimeListClientId').value = withDefault(config.MyAnimeListClientId, '');
           document.querySelector('#txtShikimoriClientId').value = withDefault(config.ShikimoriClientId, '');
@@ -990,6 +1003,7 @@
           config.ShikimoriClientId = document.querySelector('#txtShikimoriClientId').value.trim();
           config.ShikimoriClientSecret = document.querySelector('#txtShikimoriClientSecret').value.trim();
           config.SimklClientSecret = document.querySelector('#txtSimklClientSecret').value.trim();
+          config.ForgotPasswordUrl = document.querySelector('#txtForgotPasswordUrl').value.trim();
           config.SuwayomiUrl = document.querySelector('#txtSuwayomiUrl').value.trim();
           config.SuwayomiUsername = document.querySelector('#txtSuwayomiUsername').value.trim();
           config.SuwayomiPassword = document.querySelector('#txtSuwayomiPassword').value;

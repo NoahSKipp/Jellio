@@ -443,6 +443,21 @@ export async function quickConnectAuthenticate(secret) {
   return result;
 }
 
+// Optional external recovery address set by the admin; null on any failure.
+export async function getForgotPasswordUrl() {
+  try {
+    const response = await fetch(getServerAddress() + '/Jellio/auth/config', {
+      headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) return null;
+    const body = await response.json();
+    const url = body && typeof body.forgotPasswordUrl === 'string' ? body.forgotPasswordUrl : '';
+    return /^https?:\/\//i.test(url) ? url : null;
+  } catch (err) {
+    return null;
+  }
+}
+
 export async function requestPasswordReset(username) {
   const response = await fetch(getServerAddress() + '/Users/ForgotPassword', {
     method: 'POST',

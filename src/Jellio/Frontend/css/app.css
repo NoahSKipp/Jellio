@@ -10408,6 +10408,10 @@
   cursor: pointer;
 }
 
+a.jellio-login-forgot {
+  text-decoration: none;
+}
+
 .jellio-login-forgot:hover {
   text-decoration: underline;
 }

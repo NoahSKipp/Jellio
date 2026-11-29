@@ -57,6 +57,8 @@ public class PluginConfiguration : BasePluginConfiguration
 
     public string DeepLApiKey { get; set; } = string.Empty;
 
+    public string ForgotPasswordUrl { get; set; } = string.Empty;
+
     public string SuwayomiUrl { get; set; } = string.Empty;
 
     public string SuwayomiUsername { get; set; } = string.Empty;
