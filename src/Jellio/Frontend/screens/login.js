@@ -7,18 +7,83 @@ import {
   getPublicUsers,
   pruneHiddenRememberedUsers,
   requestPasswordReset,
+  isQuickConnectEnabled,
+  quickConnectInitiate,
+  quickConnectConnect,
+  quickConnectAuthenticate,
   redeemPasswordResetPin,
 } from '../runtime/auth.js';
 import { getUserImageUrl, updateUserPassword, getOnlineUserIds } from '../runtime/api.js';
 import { navigateTo } from '../runtime/router.js';
 import { el } from '../runtime/dom.js';
 import { cssUrl } from '../runtime/safeUrl.js';
+import { createQuickConnectFlow, formatCode } from '../runtime/quickConnectFlow.js';
 
 const landingHash = /^#\/(item|books|read|listen)\b/.test(window.location.hash) ? window.location.hash : null;
 
 function completeSignIn() {
   navigateTo(landingHash || '#/home');
   document.dispatchEvent(new CustomEvent('jellio:session-captured'));
+}
+
+function buildQuickConnectButton(onClick) {
+  const button = el('button', 'jellio-login-forgot', t('auth_quick_connect'));
+  button.type = 'button';
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+// Returns a cleanup function that stops polling when the screen is left.
+function renderQuickConnect(container, onBack) {
+  container.textContent = '';
+  container.appendChild(el('h1', 'jellio-login-heading', t('auth_quick_connect')));
+
+  const wrap = el('div', 'jellio-login-form');
+  const code = el('p', 'jellio-login-qc-code', '…');
+  const instructions = el('p', 'jellio-login-status', t('auth_quick_connect_steps'));
+  const status = el('p', 'jellio-login-status', t('auth_quick_connect_starting'));
+  const back = el('button', 'jellio-login-cancel', t('nav_back'));
+  back.type = 'button';
+  wrap.appendChild(code);
+  wrap.appendChild(instructions);
+  wrap.appendChild(status);
+  wrap.appendChild(back);
+  container.appendChild(wrap);
+
+  const errorKeys = {
+    expired: 'auth_quick_connect_expired',
+    disabled: 'auth_quick_connect_disabled',
+    error: 'auth_quick_connect_failed',
+  };
+
+  const flow = createQuickConnectFlow(
+    {
+      initiate: quickConnectInitiate,
+      connect: quickConnectConnect,
+      authenticate: quickConnectAuthenticate,
+    },
+    {
+      onCode: function (value) {
+        code.textContent = formatCode(value);
+        status.textContent = t('auth_quick_connect_waiting');
+      },
+      onSuccess: function () {
+        completeSignIn();
+      },
+      onError: function (reason) {
+        console.warn('Jellio: quick connect failed', reason);
+        code.textContent = '';
+        status.textContent = t(errorKeys[reason] || errorKeys.error);
+      },
+    },
+  );
+
+  back.addEventListener('click', function () {
+    flow.cancel();
+    onBack();
+  });
+  flow.start();
+  return flow.cancel;
 }
 
 function buildManualForm(options) {
@@ -57,6 +122,8 @@ function buildManualForm(options) {
     });
     form.appendChild(forgot);
   }
+
+  if (opts.onQuickConnect) form.appendChild(buildQuickConnectButton(opts.onQuickConnect));
 
   if (opts.onCancel) {
     const cancel = el('button', 'jellio-login-cancel', t('nav_back'));
@@ -398,11 +465,18 @@ function publicOnlyUsers(remembered, publicUsers) {
   });
 }
 
-function renderProfilePicker(container, remembered, publicUsers, onlineIds) {
+function renderProfilePicker(container, remembered, publicUsers, onlineIds, quickConnect) {
   container.textContent = '';
 
   function rerender() {
-    renderProfilePicker(container, getRememberedUsers(), publicUsers, onlineIds);
+    renderProfilePicker(container, getRememberedUsers(), publicUsers, onlineIds, quickConnect);
+  }
+
+  function showQuickConnect() {
+    renderQuickConnect(container, function () {
+      if (Object.keys(remembered).length || publicOnly.length) rerender();
+      else showManual('', '');
+    });
   }
 
   function showManual(prefillName, message) {
@@ -418,6 +492,7 @@ function renderProfilePicker(container, remembered, publicUsers, onlineIds) {
             showManual(typedUsername, '');
           });
         },
+        onQuickConnect: quickConnect ? showQuickConnect : null,
       }),
     );
   }
@@ -469,6 +544,7 @@ function renderProfilePicker(container, remembered, publicUsers, onlineIds) {
   );
 
   container.appendChild(grid);
+  if (quickConnect) container.appendChild(buildQuickConnectButton(showQuickConnect));
 }
 
 export async function renderLogin(root) {
@@ -478,7 +554,11 @@ export async function renderLogin(root) {
   const screen = el('div', 'jellio-login-screen');
   root.appendChild(screen);
 
-  const [publicUsersResult, onlineIdsResult] = await Promise.allSettled([getPublicUsers(), getOnlineUserIds()]);
+  const [publicUsersResult, onlineIdsResult, quickConnectResult] = await Promise.allSettled([
+    getPublicUsers(),
+    getOnlineUserIds(),
+    isQuickConnectEnabled(),
+  ]);
 
   let publicUsers = [];
   if (publicUsersResult.status === 'fulfilled') {
@@ -488,5 +568,5 @@ export async function renderLogin(root) {
 
   const onlineIds = new Set(onlineIdsResult.status === 'fulfilled' ? onlineIdsResult.value : []);
 
-  renderProfilePicker(screen, getRememberedUsers(), publicUsers, onlineIds);
+  renderProfilePicker(screen, getRememberedUsers(), publicUsers, onlineIds, quickConnectResult.status === 'fulfilled' && quickConnectResult.value === true);
 }

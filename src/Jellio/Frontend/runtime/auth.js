@@ -1,5 +1,6 @@
 import { requestRowCacheWipe } from './rowcache.js';
 import { getAcceptLanguageHeader } from './i18n.js';
+import { failureReason } from './quickConnectFlow.js';
 import { readString, writeString, readJson, writeJson, remove } from './storage.js';
 
 export const Jellio = window.Jellio || (window.Jellio = {});
@@ -385,6 +386,58 @@ export async function authenticateByName(username, password) {
     throw err;
   }
 
+  const result = await response.json();
+  setSession(result.AccessToken, result.User);
+  return result;
+}
+
+function quickConnectError(response) {
+  const err = new Error('Quick Connect request failed');
+  err.status = response.status;
+  err.reason = failureReason(response.status);
+  return err;
+}
+
+export async function isQuickConnectEnabled() {
+  try {
+    const response = await fetch(getServerAddress() + '/QuickConnect/Enabled', {
+      headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) return false;
+    return (await response.json()) === true;
+  } catch (err) {
+    return false;
+  }
+}
+
+export async function quickConnectInitiate() {
+  const response = await fetch(getServerAddress() + '/QuickConnect/Initiate', {
+    method: 'POST',
+    headers: Object.assign({ Accept: 'application/json' }, getAuthHeaders()),
+  });
+  if (!response.ok) throw quickConnectError(response);
+  return response.json();
+}
+
+export async function quickConnectConnect(secret) {
+  const response = await fetch(
+    getServerAddress() + '/QuickConnect/Connect?secret=' + encodeURIComponent(secret),
+    { headers: Object.assign({ Accept: 'application/json' }, getAuthHeaders()) },
+  );
+  if (!response.ok) throw quickConnectError(response);
+  return response.json();
+}
+
+export async function quickConnectAuthenticate(secret) {
+  const response = await fetch(getServerAddress() + '/Users/AuthenticateWithQuickConnect', {
+    method: 'POST',
+    headers: Object.assign(
+      { 'Content-Type': 'application/json', Accept: 'application/json' },
+      getAuthHeaders(),
+    ),
+    body: JSON.stringify({ Secret: secret }),
+  });
+  if (!response.ok) throw quickConnectError(response);
   const result = await response.json();
   setSession(result.AccessToken, result.User);
   return result;

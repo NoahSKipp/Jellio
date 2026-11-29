@@ -17671,3 +17671,14 @@
   font-size: 1.2em;
   opacity: 1;
 }
+
+.jellio-login-qc-code {
+  margin: 0.2em 0;
+  color: var(--jellio-text-color);
+  font-family: var(--jellio-font-family);
+  font-size: 2.6em;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
