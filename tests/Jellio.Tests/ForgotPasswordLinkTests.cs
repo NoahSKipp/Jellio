@@ -29,6 +29,21 @@ public class ForgotPasswordLinkTests
     }
 
     [Theory]
+    [InlineData(null, "code")]
+    [InlineData("", "code")]
+    [InlineData("code", "code")]
+    [InlineData("email", "email")]
+    [InlineData("EMAIL", "email")]
+    [InlineData("  Email \t", "email")]
+    [InlineData("emails", "code")]
+    [InlineData("pin", "code")]
+    [InlineData("   ", "code")]
+    public void ModeIsNormalisedToCodeOrEmail(string? value, string expected)
+    {
+        Assert.Equal(expected, ForgotPasswordLink.NormalizeMode(value));
+    }
+
+    [Theory]
     [InlineData("javascript:alert(1)")]
     [InlineData("data:text/html,hi")]
     [InlineData("ftp://example.com/reset")]

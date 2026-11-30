@@ -26,4 +26,10 @@ public static class ForgotPasswordLink
 
         return uri.AbsoluteUri;
     }
+
+    // Only "email" switches the flow; anything else keeps the reset code form.
+    public static string NormalizeMode(string? value)
+    {
+        return string.Equals(value?.Trim(), "email", StringComparison.OrdinalIgnoreCase) ? "email" : "code";
+    }
 }

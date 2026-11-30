@@ -59,6 +59,8 @@ public class PluginConfiguration : BasePluginConfiguration
 
     public string ForgotPasswordUrl { get; set; } = string.Empty;
 
+    public string ForgotPasswordMode { get; set; } = "code";
+
     public string SuwayomiUrl { get; set; } = string.Empty;
 
     public string SuwayomiUsername { get; set; } = string.Empty;

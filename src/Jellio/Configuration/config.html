@@ -393,6 +393,18 @@
                 Jellyfin's reset code.
               </div>
             </div>
+            <div class="selectContainer">
+              <label class="selectLabel" for="selForgotPasswordMode">Forgot password mode</label>
+              <select is="emby-select" id="selForgotPasswordMode" class="emby-select-withcolor emby-select">
+                <option value="code">Jellyfin reset code</option>
+                <option value="email">Email with instructions</option>
+              </select>
+              <div class="fieldDescription">
+                Reset code: the user enters the code from Jellyfin's reset email together with a new password.
+                Email with instructions: Jellio only says an email was sent (use this when your recovery email
+                leads through an external flow such as Authentik). A Forgot password URL, when set, overrides both.
+              </div>
+            </div>
 
             <h3>DeepL (Book Reader Translation)</h3>
             <div class="inputContainer">
@@ -952,6 +964,7 @@
           document.querySelector('#txtChaptarrApiKey').value = withDefault(config.ChaptarrApiKey, '');
           document.querySelector('#txtDeepLApiKey').value = withDefault(config.DeepLApiKey, '');
           document.querySelector('#txtForgotPasswordUrl').value = withDefault(config.ForgotPasswordUrl, '');
+          document.querySelector('#selForgotPasswordMode').value = config.ForgotPasswordMode === 'email' ? 'email' : 'code';
           document.querySelector('#txtAniListClientId').value = withDefault(config.AniListClientId, '');
           document.querySelector('#txtMyAnimeListClientId').value = withDefault(config.MyAnimeListClientId, '');
           document.querySelector('#txtShikimoriClientId').value = withDefault(config.ShikimoriClientId, '');
@@ -1004,6 +1017,7 @@
           config.ShikimoriClientSecret = document.querySelector('#txtShikimoriClientSecret').value.trim();
           config.SimklClientSecret = document.querySelector('#txtSimklClientSecret').value.trim();
           config.ForgotPasswordUrl = document.querySelector('#txtForgotPasswordUrl').value.trim();
+          config.ForgotPasswordMode = document.querySelector('#selForgotPasswordMode').value === 'email' ? 'email' : 'code';
           config.SuwayomiUrl = document.querySelector('#txtSuwayomiUrl').value.trim();
           config.SuwayomiUsername = document.querySelector('#txtSuwayomiUsername').value.trim();
           config.SuwayomiPassword = document.querySelector('#txtSuwayomiPassword').value;
