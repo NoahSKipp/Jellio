@@ -8,6 +8,14 @@
     "owner": "NoahSKipp",
     "versions": [
       {
+        "changelog": "## [1.118.0] - 2026-11-30\n\n### 🚀 Features\n\n- *(auth)* Add forgot password mode setting and expose it on auth config\n- *(auth)* Show an email confirmation screen when forgot password mode is email\n\n### 📚 Documentation\n\n- *(changelog)* Add What's New entry for 1.118.0\n",
+        "checksum": "6fad4ef6f24337cb89c8395a3fedb596",
+        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.118.0/jellio_1.118.0.0.zip",
+        "targetAbi": "10.11.11.0",
+        "timestamp": "2026-11-30T07:37:37Z",
+        "version": "1.118.0"
+      },
+      {
         "changelog": "## [1.117.0] - 2026-11-29\n\n### 🚀 Features\n\n- *(web)* Add Quick Connect sign-in to the login screen\n- *(auth)* Add a forgot password URL setting for the login screen\n\n### 📚 Documentation\n\n- *(changelog)* Add What's New entry for 1.117.0\n\n### 🚜 Refactor\n\n- *(web)* Remove the classic sign-in link from the login screen\n",
         "checksum": "450dc716e3e85584f5d9c8e568a894b0",
         "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.117.0/jellio_1.117.0.0.zip",
@@ -238,14 +246,6 @@
         "targetAbi": "10.11.11.0",
         "timestamp": "2026-11-07T14:58:55Z",
         "version": "1.107.4"
-      },
-      {
-        "changelog": "**Full Changelog**: https://github.com/NoahSKipp/Jellio/compare/1.107.2...1.107.3",
-        "checksum": "397c02c4a647ee9d08e8b893a2363b93",
-        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.107.3/jellio_1.107.3.0.zip",
-        "targetAbi": "10.11.11.0",
-        "timestamp": "2026-11-07T14:35:18Z",
-        "version": "1.107.3"
       }
     ]
   }
