@@ -8,7 +8,7 @@ import {
   pruneHiddenRememberedUsers,
   requestPasswordReset,
   isQuickConnectEnabled,
-  getForgotPasswordUrl,
+  getAuthConfig,
   quickConnectInitiate,
   quickConnectConnect,
   quickConnectAuthenticate,
@@ -18,6 +18,7 @@ import { getUserImageUrl, updateUserPassword, getOnlineUserIds } from '../runtim
 import { navigateTo } from '../runtime/router.js';
 import { el } from '../runtime/dom.js';
 import { cssUrl } from '../runtime/safeUrl.js';
+import { screenAfterResetRequest } from '../runtime/resetFlow.js';
 import { createQuickConnectFlow, formatCode } from '../runtime/quickConnectFlow.js';
 
 const landingHash = /^#\/(item|books|read|listen)\b/.test(window.location.hash) ? window.location.hash : null;
@@ -165,7 +166,7 @@ function buildManualForm(options) {
   return form;
 }
 
-function buildForgotUsernameForm(prefillUsername, onRequested, onCancel) {
+function buildForgotUsernameForm(prefillUsername, resetMode, onRequested, onCancel) {
   const form = document.createElement('form');
   form.className = 'jellio-login-form';
 
@@ -198,15 +199,24 @@ function buildForgotUsernameForm(prefillUsername, onRequested, onCancel) {
     }
     submit.disabled = true;
     status.textContent = t('auth_sending');
-    requestPasswordReset(username.value)
-      .then(function () {
-        onRequested(username.value);
-      })
-      .catch(function (err) {
+    function handle(resultStatus, err) {
+      const next = screenAfterResetRequest(resetMode, resultStatus);
+      if (next === 'error') {
         console.warn('Jellio: could not request a password reset', err);
         status.textContent = t('toast_request_reset_error');
         submit.disabled = false;
-      });
+        return;
+      }
+      onRequested(username.value, next);
+    }
+    requestPasswordReset(username.value).then(
+      function () {
+        handle(null);
+      },
+      function (err) {
+        handle(err && typeof err.status === 'number' ? err.status : undefined, err);
+      },
+    );
   });
 
   window.requestAnimationFrame(function () {
@@ -299,14 +309,30 @@ function buildForgotPinForm(username, onCancel) {
   return form;
 }
 
-function renderForgotPassword(container, prefillUsername, onCancel) {
+function buildResetEmailSent(onCancel) {
+  const box = el('div', 'jellio-login-form', '');
+  box.appendChild(el('p', 'jellio-login-status', t('auth_reset_email_sent_hint')));
+  const back = el('button', 'jellio-login-submit', t('auth_back_to_sign_in'));
+  back.type = 'button';
+  back.addEventListener('click', onCancel);
+  box.appendChild(back);
+  return box;
+}
+
+function renderForgotPassword(container, prefillUsername, resetMode, onCancel) {
   container.textContent = '';
   container.appendChild(el('h1', 'jellio-login-heading', t('auth_reset_password')));
   container.appendChild(
     buildForgotUsernameForm(
       prefillUsername,
-      function (username) {
+      resetMode,
+      function (username, next) {
         container.textContent = '';
+        if (next === 'email-sent') {
+          container.appendChild(el('h1', 'jellio-login-heading', t('auth_reset_email_sent_title')));
+          container.appendChild(buildResetEmailSent(onCancel));
+          return;
+        }
         container.appendChild(el('h1', 'jellio-login-heading', t('auth_reset_password')));
         container.appendChild(buildForgotPinForm(username, onCancel));
       },
@@ -495,7 +521,7 @@ function renderProfilePicker(container, remembered, publicUsers, onlineIds, ctx)
         message: message,
         onCancel: Object.keys(remembered).length || publicOnly.length ? rerender : null,
         onForgotPassword: function (typedUsername) {
-          renderForgotPassword(container, typedUsername, function () {
+          renderForgotPassword(container, typedUsername, ctx.forgotPasswordMode, function () {
             showManual(typedUsername, '');
           });
         },
@@ -562,11 +588,11 @@ export async function renderLogin(root) {
   const screen = el('div', 'jellio-login-screen');
   root.appendChild(screen);
 
-  const [publicUsersResult, onlineIdsResult, quickConnectResult, forgotUrlResult] = await Promise.allSettled([
+  const [publicUsersResult, onlineIdsResult, quickConnectResult, authConfigResult] = await Promise.allSettled([
     getPublicUsers(),
     getOnlineUserIds(),
     isQuickConnectEnabled(),
-    getForgotPasswordUrl(),
+    getAuthConfig(),
   ]);
 
   let publicUsers = [];
@@ -575,10 +601,14 @@ export async function renderLogin(root) {
     pruneHiddenRememberedUsers(publicUsers);
   }
 
+  const authConfig =
+    authConfigResult.status === 'fulfilled' ? authConfigResult.value : { forgotPasswordUrl: null, forgotPasswordMode: 'code' };
+
   const onlineIds = new Set(onlineIdsResult.status === 'fulfilled' ? onlineIdsResult.value : []);
 
   renderProfilePicker(screen, getRememberedUsers(), publicUsers, onlineIds, {
     quickConnect: quickConnectResult.status === 'fulfilled' && quickConnectResult.value === true,
-    forgotPasswordUrl: forgotUrlResult.status === 'fulfilled' ? forgotUrlResult.value : null,
+    forgotPasswordUrl: authConfig.forgotPasswordUrl,
+    forgotPasswordMode: authConfig.forgotPasswordMode,
   });
 }

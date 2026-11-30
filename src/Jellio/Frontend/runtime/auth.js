@@ -1,6 +1,7 @@
 import { requestRowCacheWipe } from './rowcache.js';
 import { getAcceptLanguageHeader } from './i18n.js';
 import { failureReason } from './quickConnectFlow.js';
+import { normalizeResetMode } from './resetFlow.js';
 import { readString, writeString, readJson, writeJson, remove } from './storage.js';
 
 export const Jellio = window.Jellio || (window.Jellio = {});
@@ -443,18 +444,21 @@ export async function quickConnectAuthenticate(secret) {
   return result;
 }
 
-// Optional external recovery address set by the admin; null on any failure.
-export async function getForgotPasswordUrl() {
+// Forgot password settings from the admin; safe defaults on any failure.
+export async function getAuthConfig() {
   try {
     const response = await fetch(getServerAddress() + '/Jellio/auth/config', {
       headers: { Accept: 'application/json' },
     });
-    if (!response.ok) return null;
+    if (!response.ok) return { forgotPasswordUrl: null, forgotPasswordMode: 'code' };
     const body = await response.json();
     const url = body && typeof body.forgotPasswordUrl === 'string' ? body.forgotPasswordUrl : '';
-    return /^https?:\/\//i.test(url) ? url : null;
+    return {
+      forgotPasswordUrl: /^https?:\/\//i.test(url) ? url : null,
+      forgotPasswordMode: normalizeResetMode(body && body.forgotPasswordMode),
+    };
   } catch (err) {
-    return null;
+    return { forgotPasswordUrl: null, forgotPasswordMode: 'code' };
   }
 }
 
