@@ -270,6 +270,32 @@
           </div>
 
           <div class="jellio-cfg-card">
+            <h2 class="sectionTitle">Login</h2>
+            <div class="inputContainer">
+              <label class="inputLabel" for="txtForgotPasswordUrl">Forgot password URL</label>
+              <input is="emby-input" type="url" id="txtForgotPasswordUrl" autocomplete="off"
+                placeholder="https://auth.example.com/if/flow/recovery/" />
+              <div class="fieldDescription">
+                Optional. When set, Forgot password on the Jellio login opens this address (for example
+                Authentik's recovery flow) instead of Jellyfin's reset code. Leave empty to keep
+                Jellyfin's reset code.
+              </div>
+            </div>
+            <div class="selectContainer">
+              <label class="selectLabel" for="selForgotPasswordMode">Forgot password mode</label>
+              <select is="emby-select" id="selForgotPasswordMode" class="emby-select-withcolor emby-select">
+                <option value="code">Jellyfin reset code</option>
+                <option value="email">Email with instructions</option>
+              </select>
+              <div class="fieldDescription">
+                Reset code: the user enters the code from Jellyfin's reset email together with a new password.
+                Email with instructions: Jellio only says an email was sent (use this when your recovery email
+                leads through an external flow such as Authentik). A Forgot password URL, when set, overrides both.
+              </div>
+            </div>
+          </div>
+
+          <div class="jellio-cfg-card">
             <h2 class="sectionTitle">Libraries &amp; Reading Shelves</h2>
             <div class="fieldDescription jellio-cfg-intro">
               Choose which reading shelves and Jellyfin libraries appear in Jellio's navigation.
@@ -379,30 +405,6 @@
                 <label class="inputLabel" for="txtChaptarrApiKey">Chaptarr API Key</label>
                 <input is="emby-input" type="password" id="txtChaptarrApiKey" autocomplete="off" />
                 <div class="fieldDescription">From Chaptarr Settings &gt; General.</div>
-              </div>
-            </div>
-
-            <h3>Login</h3>
-            <div class="inputContainer">
-              <label class="inputLabel" for="txtForgotPasswordUrl">Forgot password URL</label>
-              <input is="emby-input" type="url" id="txtForgotPasswordUrl" autocomplete="off"
-                placeholder="https://auth.example.com/if/flow/recovery/" />
-              <div class="fieldDescription">
-                Optional. When set, Forgot password on the Jellio login opens this address (for example
-                Authentik's recovery flow) instead of Jellyfin's reset code. Leave empty to keep
-                Jellyfin's reset code.
-              </div>
-            </div>
-            <div class="selectContainer">
-              <label class="selectLabel" for="selForgotPasswordMode">Forgot password mode</label>
-              <select is="emby-select" id="selForgotPasswordMode" class="emby-select-withcolor emby-select">
-                <option value="code">Jellyfin reset code</option>
-                <option value="email">Email with instructions</option>
-              </select>
-              <div class="fieldDescription">
-                Reset code: the user enters the code from Jellyfin's reset email together with a new password.
-                Email with instructions: Jellio only says an email was sent (use this when your recovery email
-                leads through an external flow such as Authentik). A Forgot password URL, when set, overrides both.
               </div>
             </div>
 
