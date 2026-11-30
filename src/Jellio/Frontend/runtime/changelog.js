@@ -5,6 +5,18 @@ export { shouldShowChangelogNotification, hasSeenLatestChangelog, markLatestChan
 // LATEST_BIG_CHANGELOG_VERSION in runtime/changelogState.js.
 export const CHANGELOG_RELEASES = [
   {
+    "version": "1.118.0",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.118.0",
+    "summary": "Forgot password can now just say that an email with instructions was sent.",
+    "highlights": [
+      {
+        "title": "Email With Instructions",
+        "description": "A new Forgot password mode in the plugin settings suits servers whose recovery email leads through an external flow such as Authentik. Jellio then shows that an email was sent, with a reminder to check the spam folder, instead of asking for a reset code. It works the same in the web app, Jellio TV and Jellio Android, and the reset code stays the default."
+      }
+    ]
+  },
+  {
     "version": "1.117.0",
     "title": "What's New in Jellio",
     "subtitle": "Version 1.117.0",
