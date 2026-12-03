@@ -36,9 +36,9 @@ public class AchievementRewatchCooldownTests
         // 35 minutes later (past the old 30m in-memory guard) is still blocked
         Assert.True(AchievementService.IsWithinRewatchCooldown(stats, itemId, completedAt.AddMinutes(35)));
         // 11 hours 59 minutes later is still blocked
-        Assert.True(AchievementService.IsWithinRewatchCooldown(stats, itemId, completedAt.AddHours(12).AddMinutes(-1)));
+        Assert.True(AchievementService.IsWithinRewatchCooldown(stats, itemId, completedAt.AddHours(24).AddMinutes(-1)));
         // 12 hours later is allowed
-        Assert.False(AchievementService.IsWithinRewatchCooldown(stats, itemId, completedAt.AddHours(12)));
+        Assert.False(AchievementService.IsWithinRewatchCooldown(stats, itemId, completedAt.AddHours(24)));
     }
 
     [Fact]
@@ -59,6 +59,6 @@ public class AchievementRewatchCooldownTests
             Rewatch: true));
 
         Assert.True(AchievementService.IsWithinRewatchCooldown(stats, itemId, rewatchedAt.AddHours(4)));
-        Assert.False(AchievementService.IsWithinRewatchCooldown(stats, itemId, rewatchedAt.AddHours(12)));
+        Assert.False(AchievementService.IsWithinRewatchCooldown(stats, itemId, rewatchedAt.AddHours(24)));
     }
 }

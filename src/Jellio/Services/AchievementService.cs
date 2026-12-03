@@ -26,7 +26,7 @@ public class AchievementService(
     private const int MaxRecentActivity = 20;
     private static readonly TimeSpan BingeGap = TimeSpan.FromMinutes(45);
     private static readonly TimeSpan RecentCreditGuard = TimeSpan.FromMinutes(30);
-    internal static readonly TimeSpan RewatchCooldown = TimeSpan.FromHours(12);
+    internal static readonly TimeSpan RewatchCooldown = TimeSpan.FromHours(24);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
     internal static bool IsWithinRewatchCooldown(UserAchievementStats stats, Guid itemId, DateTime nowUtc)
@@ -54,6 +54,7 @@ public class AchievementService(
         try
         {
             sessionManager.PlaybackStopped -= OnPlaybackStopped;
+            sessionManager.PlaybackStart -= OnPlaybackStart;
         }
         catch (Exception ex)
         {
@@ -64,20 +65,64 @@ public class AchievementService(
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void Subscribe() => sessionManager.PlaybackStopped += OnPlaybackStopped;
+    private void Subscribe()
+    {
+        sessionManager.PlaybackStopped += OnPlaybackStopped;
+        sessionManager.PlaybackStart += OnPlaybackStart;
+    }
+
+    // Where each playback started, so a stop can tell how much was really played.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string SessionId, Guid ItemId), long> _starts = new();
+
+    private void OnPlaybackStart(object? sender, PlaybackProgressEventArgs e)
+    {
+        try
+        {
+            var sessionId = e.Session?.Id;
+            if (e.Item is null || sessionId is null)
+            {
+                return;
+            }
+
+            if (_starts.Count > 500)
+            {
+                _starts.Clear();
+            }
+
+            _starts[(sessionId, e.Item.Id)] = e.PlaybackPositionTicks ?? 0;
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Jellio: could not note where a playback started.");
+        }
+    }
 
     private async void OnPlaybackStopped(object? sender, PlaybackStopEventArgs e)
     {
         try
         {
+            var sessionId = e.Session?.Id;
+            long? startTicks = null;
+            if (sessionId is not null && e.Item is not null && _starts.TryRemove((sessionId, e.Item.Id), out var started))
+            {
+                startTicks = started;
+            }
+
             if (!IsRealWatch(e))
             {
                 return;
             }
 
+            // A stop Jellio ended itself (a session left paused) is not a watch.
+            if (sessionId is not null && SyntheticStops.TryConsume(sessionId, e.Item.Id, DateTime.UtcNow))
+            {
+                return;
+            }
+
+            var viewed = WatchEvidence.ViewedFraction(startTicks, e.PlaybackPositionTicks, e.Item.RunTimeTicks, e.PlayedToCompletion);
             foreach (var user in e.Users)
             {
-                await CreditUserAsync(user.Id, e.Item).ConfigureAwait(false);
+                await CreditUserAsync(user.Id, e.Item, viewed).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -117,7 +162,7 @@ public class AchievementService(
         watchlistAutoRemoveService?.OnItemWatched(userId, item);
     }
 
-    private async Task CreditUserAsync(Guid userId, BaseItem item)
+    private async Task CreditUserAsync(Guid userId, BaseItem item, double? viewedFraction = null)
     {
         var kind = item.GetBaseItemKind();
         var isEpisode = kind == Jellyfin.Data.Enums.BaseItemKind.Episode;
@@ -151,6 +196,15 @@ public class AchievementService(
             var nowUtc = DateTime.UtcNow;
 
             if (IsWithinRewatchCooldown(stats, item.Id, nowUtc))
+            {
+                return;
+            }
+
+            // Seen before (or still listed from before this was tracked): a rewatch,
+            // which needs real viewing and not only a stop near the end.
+            var rewatch = stats.CompletedItemIds.Contains(item.Id)
+                || stats.RecentActivity.Any(entry => entry.ItemId == item.Id);
+            if (rewatch && !WatchEvidence.IsEnoughViewing(viewedFraction))
             {
                 return;
             }
@@ -210,9 +264,6 @@ public class AchievementService(
             stats.CurrentDayRuntimeTicks += item.RunTimeTicks ?? 0;
             stats.BestSingleDayRuntimeTicks = Math.Max(stats.BestSingleDayRuntimeTicks, stats.CurrentDayRuntimeTicks);
 
-            // Seen before (or still listed from before this was tracked): a rewatch.
-            var rewatch = stats.CompletedItemIds.Contains(item.Id)
-                || stats.RecentActivity.Any(entry => entry.ItemId == item.Id);
             stats.CompletedItemIds.Add(item.Id);
             stats.RecentActivity.Insert(
                 0,

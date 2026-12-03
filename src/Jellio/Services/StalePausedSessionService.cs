@@ -109,6 +109,8 @@ public class StalePausedSessionService(
         }
 
         var minutes = (int)(limit.TotalMinutes);
+        // Jellio's own stop: achievements must not count it as a watch.
+        Jellio.Services.Achievements.SyntheticStops.Mark(session.Id, item.Id, DateTime.UtcNow);
         await sessionManager
             .OnPlaybackStopped(
                 new PlaybackStopInfo
