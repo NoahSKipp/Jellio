@@ -46,6 +46,11 @@ public class MangaImportJob
 
     public int Processed { get; set; }
 
+    // Categories the backup held and how many ended up on the Manga shelf.
+    public int CategoriesInBackup { get; set; }
+
+    public int CategoriesImported { get; set; }
+
     public List<MangaImportSeriesResult> Series { get; } = [];
 
     public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -138,6 +143,13 @@ public class MangaImportService(
         try
         {
             var categoryIds = ImportCategories(userId, categories);
+            job.CategoriesInBackup = categories.Count;
+            job.CategoriesImported = categoryIds.Count;
+            logger.LogInformation(
+                "Jellio: Mihon import read {Series} series and {InBackup} categories, {Imported} are on the Manga shelf",
+                library.Count,
+                categories.Count,
+                categoryIds.Count);
 
             var failures = new Dictionary<long, int>();
             foreach (var manga in library)
