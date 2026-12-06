@@ -5,6 +5,26 @@ export { shouldShowChangelogNotification, hasSeenLatestChangelog, markLatestChan
 // LATEST_BIG_CHANGELOG_VERSION in runtime/changelogState.js.
 export const CHANGELOG_RELEASES = [
   {
+    "version": "1.119.0",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.119.0",
+    "summary": "No more phantom rewatches from idle sessions, clearer Mihon category import counts, and login settings moved to their own card.",
+    "highlights": [
+      {
+        "title": "No More Phantom Rewatches",
+        "description": "Completions now require an active, uncredited playback session, at least 40 percent of the runtime watched for a repeat, and a 24-hour cooldown. Idle timeouts from finished or paused sessions can no longer inflate watch counts or post fake Rewatched cards to the Feed."
+      },
+      {
+        "title": "Mihon Category Counts",
+        "description": "Importing a Mihon backup now reports how many categories were found in the backup and how many reached your Manga shelf, making missing category lists easy to trace."
+      },
+      {
+        "title": "Dedicated Login Settings Card",
+        "description": "Login settings now sit in their own Login card on the General tab instead of under Books & Manga Services."
+      }
+    ]
+  },
+  {
     "version": "1.118.0",
     "title": "What's New in Jellio",
     "subtitle": "Version 1.118.0",
