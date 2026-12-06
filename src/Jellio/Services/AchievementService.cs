@@ -71,25 +71,174 @@ public class AchievementService(
         sessionManager.PlaybackStart += OnPlaybackStart;
     }
 
-    // Where each playback started, so a stop can tell how much was really played.
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string SessionId, Guid ItemId), long> _starts = new();
+    internal Func<DateTime> UtcNow { get; set; } = static () => DateTime.UtcNow;
+
+    private const int MaxTrackedPlaybacks = 500;
+    private static readonly TimeSpan ActivePlaybackExpiry = TimeSpan.FromHours(48);
+    private static readonly TimeSpan SameWatchMergeWindow = TimeSpan.FromHours(6);
+
+    private sealed record ActivePlayback(
+        string? PlaySessionId,
+        string? SessionId,
+        long StartTicks,
+        bool Credited,
+        DateTime StartedAtUtc);
+
+    private readonly object _activePlaybacksLock = new();
+    private readonly Dictionary<(Guid UserId, Guid ItemId, string SessionKey), ActivePlayback> _activePlaybacks = new();
+
+    private static string? NormalizeId(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string SessionKeyOf(string? playSessionId, string? sessionId) =>
+        playSessionId ?? sessionId ?? string.Empty;
+
+    private static List<Guid> GetUserIds(PlaybackProgressEventArgs e)
+    {
+        var userIds = new List<Guid>();
+        if (e.Users is not null)
+        {
+            foreach (var user in e.Users)
+            {
+                if (user.Id != Guid.Empty && !userIds.Contains(user.Id))
+                {
+                    userIds.Add(user.Id);
+                }
+            }
+        }
+
+        if (userIds.Count == 0 && e.Session is not null && e.Session.UserId != Guid.Empty)
+        {
+            userIds.Add(e.Session.UserId);
+        }
+
+        return userIds;
+    }
+
+    private void PruneActivePlaybacksLocked(DateTime nowUtc)
+    {
+        var expiredKeys = new List<(Guid UserId, Guid ItemId, string SessionKey)>();
+        foreach (var kvp in _activePlaybacks)
+        {
+            if (nowUtc - kvp.Value.StartedAtUtc >= ActivePlaybackExpiry)
+            {
+                expiredKeys.Add(kvp.Key);
+            }
+        }
+
+        foreach (var key in expiredKeys)
+        {
+            _activePlaybacks.Remove(key);
+        }
+
+        if (_activePlaybacks.Count >= MaxTrackedPlaybacks)
+        {
+            var oldestKeys = _activePlaybacks
+                .OrderBy(kvp => kvp.Value.StartedAtUtc)
+                .Take(_activePlaybacks.Count - (MaxTrackedPlaybacks / 2))
+                .Select(kvp => kvp.Key)
+                .ToList();
+            foreach (var key in oldestKeys)
+            {
+                _activePlaybacks.Remove(key);
+            }
+        }
+    }
+
+    private void MarkActivePlaybacksCredited(Guid userId, Guid itemId)
+    {
+        lock (_activePlaybacksLock)
+        {
+            var matchingKeys = _activePlaybacks.Keys
+                .Where(k => k.UserId == userId && k.ItemId == itemId)
+                .ToList();
+            foreach (var key in matchingKeys)
+            {
+                _activePlaybacks[key] = _activePlaybacks[key] with { Credited = true };
+            }
+        }
+    }
+
+    private ActivePlayback? TryConsumeActivePlayback(Guid userId, Guid itemId, string? playSessionId, string? sessionId)
+    {
+        lock (_activePlaybacksLock)
+        {
+            if (playSessionId is not null)
+            {
+                if (_activePlaybacks.Remove((userId, itemId, playSessionId), out var exact))
+                {
+                    return exact;
+                }
+
+                if (sessionId is not null
+                    && _activePlaybacks.TryGetValue((userId, itemId, sessionId), out var bySession)
+                    && bySession.PlaySessionId is null)
+                {
+                    _activePlaybacks.Remove((userId, itemId, sessionId));
+                    return bySession;
+                }
+
+                if (_activePlaybacks.TryGetValue((userId, itemId, string.Empty), out var bare)
+                    && bare.PlaySessionId is null)
+                {
+                    _activePlaybacks.Remove((userId, itemId, string.Empty));
+                    return bare;
+                }
+
+                return null;
+            }
+
+            if (sessionId is not null)
+            {
+                if (_activePlaybacks.Remove((userId, itemId, sessionId), out var bySession))
+                {
+                    return bySession;
+                }
+
+                var matchingKey = _activePlaybacks
+                    .Where(kvp => kvp.Key.UserId == userId
+                        && kvp.Key.ItemId == itemId
+                        && string.Equals(kvp.Value.SessionId, sessionId, StringComparison.Ordinal))
+                    .OrderByDescending(kvp => kvp.Value.StartedAtUtc)
+                    .Select(kvp => (Key: kvp.Key, Found: true))
+                    .FirstOrDefault();
+                if (matchingKey.Found && _activePlaybacks.Remove(matchingKey.Key, out var bySessionRef))
+                {
+                    return bySessionRef;
+                }
+
+                if (_activePlaybacks.Remove((userId, itemId, string.Empty), out var bare))
+                {
+                    return bare;
+                }
+
+                return null;
+            }
+
+            if (_activePlaybacks.Remove((userId, itemId, string.Empty), out var fallback))
+            {
+                return fallback;
+            }
+
+            var mostRecent = _activePlaybacks
+                .Where(kvp => kvp.Key.UserId == userId && kvp.Key.ItemId == itemId)
+                .OrderByDescending(kvp => kvp.Value.StartedAtUtc)
+                .Select(kvp => (Key: kvp.Key, Found: true))
+                .FirstOrDefault();
+            if (mostRecent.Found && _activePlaybacks.Remove(mostRecent.Key, out var recent))
+            {
+                return recent;
+            }
+
+            return null;
+        }
+    }
 
     private void OnPlaybackStart(object? sender, PlaybackProgressEventArgs e)
     {
         try
         {
-            var sessionId = e.Session?.Id;
-            if (e.Item is null || sessionId is null)
-            {
-                return;
-            }
-
-            if (_starts.Count > 500)
-            {
-                _starts.Clear();
-            }
-
-            _starts[(sessionId, e.Item.Id)] = e.PlaybackPositionTicks ?? 0;
+            HandlePlaybackStart(e);
         }
         catch (Exception ex)
         {
@@ -97,37 +246,110 @@ public class AchievementService(
         }
     }
 
+    internal void HandlePlaybackStart(PlaybackProgressEventArgs e)
+    {
+        var item = e.Item;
+        if (item is null)
+        {
+            return;
+        }
+
+        var userIds = GetUserIds(e);
+        if (userIds.Count == 0)
+        {
+            return;
+        }
+
+        var playSessionId = NormalizeId(e.PlaySessionId);
+        var sessionId = NormalizeId(e.Session?.Id);
+        var sessionKey = SessionKeyOf(playSessionId, sessionId);
+        var startTicks = e.PlaybackPositionTicks ?? 0;
+        var nowUtc = UtcNow();
+
+        lock (_activePlaybacksLock)
+        {
+            if (_activePlaybacks.Count >= MaxTrackedPlaybacks)
+            {
+                PruneActivePlaybacksLocked(nowUtc);
+            }
+
+            foreach (var userId in userIds)
+            {
+                var key = (userId, item.Id, sessionKey);
+                if (_activePlaybacks.TryGetValue(key, out var existing)
+                    && !existing.Credited
+                    && nowUtc - existing.StartedAtUtc <= SameWatchMergeWindow)
+                {
+                    _activePlaybacks[key] = existing with
+                    {
+                        StartTicks = Math.Min(existing.StartTicks, startTicks),
+                        StartedAtUtc = nowUtc,
+                        PlaySessionId = playSessionId ?? existing.PlaySessionId,
+                        SessionId = sessionId ?? existing.SessionId,
+                    };
+                }
+                else
+                {
+                    _activePlaybacks[key] = new ActivePlayback(playSessionId, sessionId, startTicks, Credited: false, nowUtc);
+                }
+            }
+        }
+    }
+
     private async void OnPlaybackStopped(object? sender, PlaybackStopEventArgs e)
     {
         try
         {
-            var sessionId = e.Session?.Id;
-            long? startTicks = null;
-            if (sessionId is not null && e.Item is not null && _starts.TryRemove((sessionId, e.Item.Id), out var started))
-            {
-                startTicks = started;
-            }
-
-            if (!IsRealWatch(e))
-            {
-                return;
-            }
-
-            // A stop Jellio ended itself (a session left paused) is not a watch.
-            if (sessionId is not null && SyntheticStops.TryConsume(sessionId, e.Item.Id, DateTime.UtcNow))
-            {
-                return;
-            }
-
-            var viewed = WatchEvidence.ViewedFraction(startTicks, e.PlaybackPositionTicks, e.Item.RunTimeTicks, e.PlayedToCompletion);
-            foreach (var user in e.Users)
-            {
-                await CreditUserAsync(user.Id, e.Item, viewed).ConfigureAwait(false);
-            }
+            await HandlePlaybackStoppedAsync(e).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Jellio: could not credit a playback towards achievements.");
+        }
+    }
+
+    internal async Task HandlePlaybackStoppedAsync(PlaybackStopEventArgs e)
+    {
+        var item = e.Item;
+        if (item is null)
+        {
+            return;
+        }
+
+        var sessionId = NormalizeId(e.Session?.Id);
+        var playSessionId = NormalizeId(e.PlaySessionId);
+        var userIds = GetUserIds(e);
+        if (userIds.Count == 0)
+        {
+            return;
+        }
+
+        var consumed = new List<(Guid UserId, ActivePlayback? Active)>(userIds.Count);
+        foreach (var userId in userIds)
+        {
+            consumed.Add((userId, TryConsumeActivePlayback(userId, item.Id, playSessionId, sessionId)));
+        }
+
+        if (!IsRealWatch(e))
+        {
+            return;
+        }
+
+        // A stop Jellio ended itself (a session left paused) is not a watch.
+        if (sessionId is not null && SyntheticStops.TryConsume(sessionId, item.Id, UtcNow()))
+        {
+            return;
+        }
+
+        foreach (var (userId, active) in consumed)
+        {
+            if (active is null || active.Credited)
+            {
+                continue;
+            }
+
+            var viewed = WatchEvidence.ViewedFraction(active.StartTicks, e.PlaybackPositionTicks, item.RunTimeTicks, e.PlayedToCompletion);
+            await CreditUserAsync(userId, item, viewed).ConfigureAwait(false);
         }
     }
 
@@ -158,6 +380,7 @@ public class AchievementService(
             return;
         }
 
+        MarkActivePlaybacksCredited(userId, itemId);
         await CreditUserAsync(userId, item).ConfigureAwait(false);
         watchlistAutoRemoveService?.OnItemWatched(userId, item);
     }
@@ -175,25 +398,16 @@ public class AchievementService(
         await _writeLock.WaitAsync().ConfigureAwait(false);
         try
         {
+            var nowUtc = UtcNow();
+            var now = nowUtc.ToLocalTime();
+
             var creditKey = (userId, item.Id);
-            if (_recentCredits.TryGetValue(creditKey, out var lastCreditedAt) && DateTime.UtcNow - lastCreditedAt < RecentCreditGuard)
+            if (_recentCredits.TryGetValue(creditKey, out var lastCreditedAt) && nowUtc - lastCreditedAt < RecentCreditGuard)
             {
                 return;
             }
 
-            _recentCredits[creditKey] = DateTime.UtcNow;
-            if (_recentCredits.Count > 200)
-            {
-                var expired = _recentCredits.Where(kvp => DateTime.UtcNow - kvp.Value >= RecentCreditGuard).Select(kvp => kvp.Key).ToList();
-                foreach (var key in expired)
-                {
-                    _recentCredits.Remove(key);
-                }
-            }
-
             var stats = store.Load(userId);
-            var now = DateTime.Now;
-            var nowUtc = DateTime.UtcNow;
 
             if (IsWithinRewatchCooldown(stats, item.Id, nowUtc))
             {
@@ -207,6 +421,16 @@ public class AchievementService(
             if (rewatch && !WatchEvidence.IsEnoughViewing(viewedFraction))
             {
                 return;
+            }
+
+            _recentCredits[creditKey] = nowUtc;
+            if (_recentCredits.Count > 200)
+            {
+                var expired = _recentCredits.Where(kvp => nowUtc - kvp.Value >= RecentCreditGuard).Select(kvp => kvp.Key).ToList();
+                foreach (var key in expired)
+                {
+                    _recentCredits.Remove(key);
+                }
             }
 
             if (isMovie)
