@@ -5,6 +5,18 @@ export { shouldShowChangelogNotification, hasSeenLatestChangelog, markLatestChan
 // LATEST_BIG_CHANGELOG_VERSION in runtime/changelogState.js.
 export const CHANGELOG_RELEASES = [
   {
+    "version": "1.120.0",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.120.0",
+    "summary": "The seasonal Home row now combines titles from your library with seasonal TMDB picks.",
+    "highlights": [
+      {
+        "title": "Seasonal Row Filled From TMDB and Library",
+        "description": "The seasonal row on Home now merges matching titles from your library with unplayed seasonal TMDB picks, deduplicated by item and TMDB ID. If either source fails, titles from the other still appear."
+      }
+    ]
+  },
+  {
     "version": "1.119.0",
     "title": "What's New in Jellio",
     "subtitle": "Version 1.119.0",
