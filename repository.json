@@ -8,6 +8,14 @@
     "owner": "NoahSKipp",
     "versions": [
       {
+        "changelog": "## [1.120.0] - 2026-12-07\n\n### 🚀 Features\n\n- *(home)* Fill the seasonal row from TMDB as well as the library\n\n### 📚 Documentation\n\n- *(changelog)* Add the missing What's New entries for 1.83.1, 1.83.12, 1.84.1, 1.84.3, 1.105.5 and 1.107.7\n- *(changelog)* Add What's New entry for 1.120.0\n",
+        "checksum": "ba41c93f99228eb3942732f3d77dbc88",
+        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.120.0/jellio_1.120.0.0.zip",
+        "targetAbi": "10.11.11.0",
+        "timestamp": "2026-12-07T16:48:23Z",
+        "version": "1.120.0"
+      },
+      {
         "changelog": "## [1.119.0] - 2026-12-06\n\n### 🚀 Features\n\n- *(manga)* Report how many categories a Mihon import found and kept\n\n### 🐛 Bug Fixes\n\n- *(settings)* Move the login settings out of Books & Manga Services\n- *(achievements)* Stop crediting repeat watches that were not really watched\n- *(achievements)* Require an active uncredited playback session before crediting\n\n### 📚 Documentation\n\n- *(changelog)* Add What's New entry for 1.119.0\n",
         "checksum": "74b202ad8f49032c1876fa2d4df50a3f",
         "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.119.0/jellio_1.119.0.0.zip",
@@ -238,14 +246,6 @@
         "targetAbi": "10.11.11.0",
         "timestamp": "2026-11-07T23:00:58Z",
         "version": "1.107.6"
-      },
-      {
-        "changelog": "## [1.107.5] - 2026-11-07\n\n### 📚 Documentation\n\n- *(changelog)* Profile recommendations sync and genre search in 1.107.5\n\n### 💼 Other\n\n- *(profile)* Add recommendation preferences sync and genre search enablement\n",
-        "checksum": "6f80ce42ce7f7b73e0d3d31b08673ec8",
-        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.107.5/jellio_1.107.5.0.zip",
-        "targetAbi": "10.11.11.0",
-        "timestamp": "2026-11-07T19:44:36Z",
-        "version": "1.107.5"
       }
     ]
   }
