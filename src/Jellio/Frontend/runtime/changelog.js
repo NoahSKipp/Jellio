@@ -433,6 +433,18 @@ export const CHANGELOG_RELEASES = [
     ]
   },
   {
+    "version": "1.107.7",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.107.7",
+    "summary": "A maintenance release with no visible changes.",
+    "highlights": [
+      {
+        "title": "Behind the Scenes",
+        "description": "This version only updated the What's New notes for the multi-edition support added in 1.107.6."
+      }
+    ]
+  },
+  {
     "version": "1.107.6",
     "title": "What's New in Jellio",
     "subtitle": "Version 1.107.6",
@@ -637,6 +649,22 @@ export const CHANGELOG_RELEASES = [
       {
         "title": "Responsive Navigation & Data Safety",
         "description": "Navigation requests now immediately cancel in-flight loading so screens switch instantly without getting stuck, paired with atomic configuration writes and corruption recovery."
+      }
+    ]
+  },
+  {
+    "version": "1.105.5",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.105.5",
+    "summary": "Watched titles leave your Watchlist on their own, with a few Home and community fixes.",
+    "highlights": [
+      {
+        "title": "Watchlist Cleans Itself",
+        "description": "A title you finish watching is now removed from your Watchlist automatically, and the Watchlist view refreshes to match."
+      },
+      {
+        "title": "Cleaner Today and Community Rows",
+        "description": "Episodes with no stream available no longer show under Today, digital release dates that have already passed are ignored, and the Community row no longer fails when a title is hidden from someone."
       }
     ]
   },
@@ -1685,6 +1713,18 @@ export const CHANGELOG_RELEASES = [
     ]
   },
   {
+    "version": "1.84.3",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.84.3",
+    "summary": "A maintenance release with no visible changes.",
+    "highlights": [
+      {
+        "title": "Behind the Scenes",
+        "description": "This version only synced the What's New notes for the macOS app."
+      }
+    ]
+  },
+  {
     "version": "1.84.2",
     "title": "What's New in Jellio",
     "subtitle": "Version 1.84.2",
@@ -1693,6 +1733,18 @@ export const CHANGELOG_RELEASES = [
       {
         "title": "Simpler Up Next Settings",
         "description": "The Up Next display timing setting is removed. Up Next appears when the credits start, and only for episodes with credits timestamps, so the setting no longer did anything."
+      }
+    ]
+  },
+  {
+    "version": "1.84.1",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.84.1",
+    "summary": "A maintenance release with no visible changes.",
+    "highlights": [
+      {
+        "title": "Behind the Scenes",
+        "description": "This version only added the What's New notes for 1.83.14 and 1.84.0."
       }
     ]
   },
@@ -1741,6 +1793,18 @@ export const CHANGELOG_RELEASES = [
       {
         "title": "Forgiving Stream Health",
         "description": "Streams marked as broken during the outage are cleared. A stream that only times out is now remembered for two hours instead of two days, and only that exact stream is skipped, never other copies of the same release."
+      }
+    ]
+  },
+  {
+    "version": "1.83.12",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.83.12",
+    "summary": "A maintenance release with no visible changes.",
+    "highlights": [
+      {
+        "title": "Behind the Scenes",
+        "description": "This version contained no user-facing changes."
       }
     ]
   },
@@ -1890,6 +1954,18 @@ export const CHANGELOG_RELEASES = [
       {
         "title": "Stream Detection Refinement",
         "description": "Refined stream detection preserves valid .strm and debrid releases while cleanly filtering placeholder stubs."
+      }
+    ]
+  },
+  {
+    "version": "1.83.1",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.83.1",
+    "summary": "A maintenance release with no visible changes.",
+    "highlights": [
+      {
+        "title": "Behind the Scenes",
+        "description": "This version contained no user-facing changes."
       }
     ]
   },
