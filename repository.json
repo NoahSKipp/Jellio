@@ -8,6 +8,14 @@
     "owner": "NoahSKipp",
     "versions": [
       {
+        "changelog": "## [1.120.1] - 2026-12-08\n\n### 🐛 Bug Fixes\n\n- *(anisync)* Stop syncing a later season to the entry of an earlier one\n- *(anisync)* Look again when a season is linked to another season's entry\n\n### 📚 Documentation\n\n- *(changelog)* Add What's New entry for 1.120.1\n",
+        "checksum": "2a4988c0889000c64a45f0f6e16e9a1e",
+        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.120.1/jellio_1.120.1.0.zip",
+        "targetAbi": "10.11.11.0",
+        "timestamp": "2026-12-08T21:33:21Z",
+        "version": "1.120.1"
+      },
+      {
         "changelog": "## [1.120.0] - 2026-12-07\n\n### 🚀 Features\n\n- *(home)* Fill the seasonal row from TMDB as well as the library\n\n### 📚 Documentation\n\n- *(changelog)* Add the missing What's New entries for 1.83.1, 1.83.12, 1.84.1, 1.84.3, 1.105.5 and 1.107.7\n- *(changelog)* Add What's New entry for 1.120.0\n",
         "checksum": "ba41c93f99228eb3942732f3d77dbc88",
         "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.120.0/jellio_1.120.0.0.zip",
@@ -238,14 +246,6 @@
         "targetAbi": "10.11.11.0",
         "timestamp": "2026-11-07T23:26:02Z",
         "version": "1.107.7"
-      },
-      {
-        "changelog": "## [1.107.6] - 2026-11-07\n\n### 🚀 Features\n\n- *(detail)* Add multi-edition and alternate version recognition and toggles\n\n### 💼 Other\n\n- Allow dot and separator variations in edition patterns\n",
-        "checksum": "93053480de936dfcff182339ef8a2d95",
-        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.107.6/jellio_1.107.6.0.zip",
-        "targetAbi": "10.11.11.0",
-        "timestamp": "2026-11-07T23:00:58Z",
-        "version": "1.107.6"
       }
     ]
   }
