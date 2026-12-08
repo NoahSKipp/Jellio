@@ -722,7 +722,7 @@ public class AniSyncService(
         // Entries already linked to other seasons of this series are not this season's.
         var effectiveTarget = target;
         var seasonKey = Regex.Match(linkKey, "^[0-9a-f]{32}:s\\d+:");
-        if (cachedRemoteId is null && seasonKey.Success)
+        if (seasonKey.Success)
         {
             var prefix = linkKey[..linkKey.IndexOf(":s", StringComparison.Ordinal)] + ":s";
             var suffix = ":" + service;
@@ -736,6 +736,11 @@ public class AniSyncService(
             if (others.Count > 0)
             {
                 effectiveTarget = target with { OtherSeasonMediaIds = others };
+                // A link that points at another season's entry is a wrong match from before: look again.
+                if (cachedRemoteId != null && int.TryParse(cachedRemoteId, out var cachedId) && others.Contains(cachedId))
+                {
+                    cachedRemoteId = null;
+                }
             }
         }
 
