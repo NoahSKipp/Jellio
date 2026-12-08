@@ -719,7 +719,27 @@ public class AniSyncService(
         var record = store.Load(userId);
         record.MediaLinks.TryGetValue(linkKey, out var cachedRemoteId);
 
-        var outcome = await clients.SyncProgressAsync(creds, effectiveClientId, cachedRemoteId, target, ct).ConfigureAwait(false);
+        // Entries already linked to other seasons of this series are not this season's.
+        var effectiveTarget = target;
+        var seasonKey = Regex.Match(linkKey, "^[0-9a-f]{32}:s\\d+:");
+        if (cachedRemoteId is null && seasonKey.Success)
+        {
+            var prefix = linkKey[..linkKey.IndexOf(":s", StringComparison.Ordinal)] + ":s";
+            var suffix = ":" + service;
+            var others = record.MediaLinks
+                .Where(pair => pair.Key != linkKey
+                    && pair.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    && pair.Key.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                .Select(pair => int.TryParse(pair.Value, out var id) ? id : 0)
+                .Where(id => id > 0)
+                .ToList();
+            if (others.Count > 0)
+            {
+                effectiveTarget = target with { OtherSeasonMediaIds = others };
+            }
+        }
+
+        var outcome = await clients.SyncProgressAsync(creds, effectiveClientId, cachedRemoteId, effectiveTarget, ct).ConfigureAwait(false);
 
         if (!string.IsNullOrWhiteSpace(outcome.NewAccessToken))
         {
@@ -924,6 +944,15 @@ public class AniSyncService(
             }
 
             var providerIds = MergeProviderIds(series, ep);
+            int? seasonYear = null;
+            try
+            {
+                seasonYear = ep.Season?.PremiereDate?.Year ?? ep.Season?.ProductionYear ?? ep.PremiereDate?.Year;
+            }
+            catch
+            {
+            }
+
             return new AniSyncSyncTarget(
                 series.Name ?? ep.SeriesName ?? ep.Name ?? "Unknown",
                 series.OriginalTitle,
@@ -932,7 +961,8 @@ public class AniSyncService(
                 ep.IndexNumber,
                 IsMovie: false,
                 IsCompleted: false,
-                providerIds);
+                providerIds,
+                SeasonYear: seasonYear);
         }
 
         if (item is Movie movie)

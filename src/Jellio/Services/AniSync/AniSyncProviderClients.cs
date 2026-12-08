@@ -50,7 +50,9 @@ public record AniSyncSyncTarget(
     bool IsMovie,
     bool IsCompleted,
     Dictionary<string, string> ProviderIds,
-    bool IsManga = false);
+    bool IsManga = false,
+    int? SeasonYear = null,
+    IReadOnlyCollection<int>? OtherSeasonMediaIds = null);
 
 public record AniSyncSyncOutcome(
     bool Success,
@@ -524,7 +526,7 @@ public class AniSyncProviderClients(
             {
                 var searchRes = await QueryAniListAsync(
                     token,
-                    $"query ($search: String) {{ Page(perPage: 5) {{ media(search: $search, type: {mediaType}) {{ id episodes chapters startDate {{ year }} title {{ romaji english }} }} }} }}",
+                    $"query ($search: String) {{ Page(perPage: 10) {{ media(search: $search, type: {mediaType}) {{ id episodes chapters startDate {{ year }} title {{ romaji english }} }} }} }}",
                     new JsonObject { ["search"] = candidate },
                     ct).ConfigureAwait(false);
 
@@ -552,14 +554,13 @@ public class AniSyncProviderClients(
                 return new AniSyncSyncOutcome(false, true, null, $"Could not find '{target.Title}' on AniList.");
             }
 
-            JsonNode? best = null;
-            if (target.ProductionYear is { } yr && (target.IsManga || target.SeasonNumber is null or <= 1))
+            var best = ChooseAniListMatch(list, target);
+            if (best == null)
             {
-                best = list.FirstOrDefault(m => ReadInt(m?["startDate"]?["year"]) == yr);
+                return new AniSyncSyncOutcome(false, true, null, $"Could not find a separate AniList entry for '{target.Title}' season {target.SeasonNumber}.");
             }
 
-            best ??= list[0];
-            mediaId = ReadInt(best?["id"]) ?? 0;
+            mediaId = ReadInt(best["id"]) ?? 0;
         }
 
         if (mediaId <= 0)
@@ -762,7 +763,18 @@ public class AniSyncProviderClients(
             }
 
             var searchJson = JsonNode.Parse(await searchResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-            var firstNode = searchJson?["data"]?.AsArray()?.FirstOrDefault()?["node"];
+            JsonNode? firstNode = null;
+            foreach (var entry in searchJson?["data"]?.AsArray() ?? new JsonArray())
+            {
+                var node = entry?["node"];
+                var nodeId = ReadInt(node?["id"]) ?? 0;
+                if (nodeId > 0 && target.OtherSeasonMediaIds?.Contains(nodeId) != true)
+                {
+                    firstNode = node;
+                    break;
+                }
+            }
+
             malId = ReadInt(firstNode?["id"]) ?? 0;
             totalUnits = ReadInt(firstNode?[totalField]);
             existingProgress = ReadInt(firstNode?["my_list_status"]?[progressField]) ?? 0;
@@ -1155,6 +1167,37 @@ public class AniSyncProviderClients(
     }
 
     // ---- Helpers ----
+
+    // The AniList entry for a title. A later season skips entries already linked to
+    // another season of the same series (a text search for "Title Season 7" can
+    // answer with the entry of season 6) and prefers the one that started in the
+    // season's year.
+    internal static JsonNode? ChooseAniListMatch(JsonArray list, AniSyncSyncTarget target)
+    {
+        var excluded = target.OtherSeasonMediaIds;
+        var pool = list
+            .Where(m => m != null && (excluded == null || !excluded.Contains(ReadInt(m["id"]) ?? 0)))
+            .ToList();
+        if (pool.Count == 0)
+        {
+            return null;
+        }
+
+        JsonNode? best = null;
+        if (target.IsManga || target.SeasonNumber is null or <= 1)
+        {
+            if (target.ProductionYear is { } yr)
+            {
+                best = pool.FirstOrDefault(m => ReadInt(m?["startDate"]?["year"]) == yr);
+            }
+        }
+        else if (target.SeasonYear is { } seasonYear)
+        {
+            best = pool.FirstOrDefault(m => ReadInt(m?["startDate"]?["year"]) == seasonYear);
+        }
+
+        return best ?? pool[0];
+    }
 
     private static string BuildAnimeSearchQuery(AniSyncSyncTarget target)
     {
