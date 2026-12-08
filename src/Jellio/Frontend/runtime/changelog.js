@@ -5,6 +5,18 @@ export { shouldShowChangelogNotification, hasSeenLatestChangelog, markLatestChan
 // LATEST_BIG_CHANGELOG_VERSION in runtime/changelogState.js.
 export const CHANGELOG_RELEASES = [
   {
+    "version": "1.120.1",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.120.1",
+    "summary": "Ani-Sync no longer logs a later season on the entry of an earlier one.",
+    "highlights": [
+      {
+        "title": "Ani-Sync Seasons Fixed",
+        "description": "A later season of a show, such as JoJo's Steel Ball Run after Stone Ocean, is no longer synced to the AniList or MyAnimeList entry of an earlier season. Ani-Sync now skips entries already used for another season, prefers the one that started in the season's year, and looks again when a season was linked to the wrong entry before. Entries that were already updated wrongly have to be corrected on AniList or MyAnimeList."
+      }
+    ]
+  },
+  {
     "version": "1.120.0",
     "title": "What's New in Jellio",
     "subtitle": "Version 1.120.0",
