@@ -39,7 +39,7 @@ public class AniListStaleLinkTests
         }
 
         var p = iso.Split('-');
-        return $"{{ \"year\": {p[0]}, \"month\": {p[1]}, \"day\": {p[2]} }}";
+        return $"{{ \"year\": {int.Parse(p[0])}, \"month\": {int.Parse(p[1])}, \"day\": {int.Parse(p[2])} }}";
     }
 
     private static string Edge(string type, int id, int? episodes, string? start) =>
