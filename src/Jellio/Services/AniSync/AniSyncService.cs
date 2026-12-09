@@ -416,6 +416,10 @@ public class AniSyncService(
         int synced = 0;
         int failed = 0;
         int considered = 0;
+
+        // Spacing only separates real provider calls; skipped items cost no delay.
+        var callSpacing = TimeSpan.FromMilliseconds(isRangeSync ? 1200 : 300);
+        var calledProvider = false;
         var seenAnimeSeries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var item in playedItems)
@@ -462,14 +466,14 @@ public class AniSyncService(
                 continue;
             }
 
-            if (considered > 0)
-            {
-                await Task.Delay(isRangeSync ? 1200 : 300, ct).ConfigureAwait(false);
-            }
-
             considered++;
             foreach (var service in targets)
             {
+                if (calledProvider)
+                {
+                    await Task.Delay(callSpacing, ct).ConfigureAwait(false);
+                }
+
                 stepWatch.Restart();
                 var result = await SyncTargetWithServiceAsync(userId, service, item, syncTarget, ct).ConfigureAwait(false);
                 if (result is not { } ok)
@@ -477,6 +481,7 @@ public class AniSyncService(
                     continue;
                 }
 
+                calledProvider = true;
                 logger.LogInformation(
                     "Jellio Ani-Sync: SyncTargetWithServiceAsync {Service} for '{Title}' took {ElapsedMs} ms (ok: {Ok})",
                     service,
@@ -542,11 +547,18 @@ public class AniSyncService(
                 considered++;
                 foreach (var service in targets)
                 {
+                    if (calledProvider)
+                    {
+                        await Task.Delay(callSpacing, ct).ConfigureAwait(false);
+                    }
+
                     var result = await SyncResolvedTargetWithServiceAsync(userId, service, $"{seriesKey}:{service}", syncTarget, ct).ConfigureAwait(false);
                     if (result is not { } ok)
                     {
                         continue;
                     }
+
+                    calledProvider = true;
 
                     if (ok)
                     {
