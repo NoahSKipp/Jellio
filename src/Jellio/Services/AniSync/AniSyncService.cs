@@ -77,6 +77,7 @@ public class AniSyncService(
     private readonly ConcurrentDictionary<string, DateTime> _recentEvents = new();
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _userLocks = new();
     private readonly ConcurrentDictionary<string, (Guid UserId, string Service, string Verifier, string? ClientId, DateTime ExpiresAtUtc)> _pendingOAuth = new();
+    private readonly AniSyncJobRunner _jobs = new();
     private CancellationTokenSource _shutdownCts = new();
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -318,12 +319,42 @@ public class AniSyncService(
             : (false, verify.ErrorMessage ?? "Verification failed.");
     }
 
+    // Starts the sync as a background job (one per user). The returned flag is false when one is already running.
+    public (bool Started, AniSyncJobStatus Status) StartSyncJob(Guid userId, string? serviceOverride, int limit, string? range)
+    {
+        var started = _jobs.TryStart(
+            userId,
+            async (progress, token) =>
+            {
+                try
+                {
+                    var result = await SyncRecentWatchedAsync(userId, serviceOverride, limit, token, range, progress).ConfigureAwait(false);
+                    return result.Message;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Jellio Ani-Sync: sync job failed for user {UserId}", userId);
+                    throw;
+                }
+            },
+            _shutdownCts.Token,
+            out var status);
+        return (started, status);
+    }
+
+    public AniSyncJobStatus GetSyncStatus(Guid userId) => _jobs.GetStatus(userId);
+
     public async Task<(int SyncedCount, int FailedCount, string Message)> SyncRecentWatchedAsync(
         Guid userId,
         string? serviceOverride,
         int limit,
         CancellationToken ct,
-        string? range = null)
+        string? range = null,
+        AniSyncJobProgress? progress = null)
     {
         var user = userManager.GetUserById(userId);
         if (user == null)
@@ -450,6 +481,8 @@ public class AniSyncService(
                 {
                     failed++;
                 }
+
+                progress?.Report(considered, synced, failed);
             }
         }
 
@@ -503,6 +536,8 @@ public class AniSyncService(
                     {
                         failed++;
                     }
+
+                    progress?.Report(considered, synced, failed);
                 }
             }
         }

@@ -119,6 +119,35 @@ export async function testAniSyncConnection(service) {
   };
 }
 
+export function normalizeAniSyncJobStatus(raw) {
+  const data = raw || {};
+  const count = function (value) {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  };
+  return {
+    running: Boolean(data.Running ?? data.running),
+    finished: Boolean(data.Finished ?? data.finished),
+    considered: count(data.Considered ?? data.considered),
+    synced: count(data.Synced ?? data.synced),
+    failed: count(data.Failed ?? data.failed),
+    message: (data.Message || data.message) || '',
+    startedUtc: (data.StartedUtc ?? data.startedUtc) || null,
+    finishedUtc: (data.FinishedUtc ?? data.finishedUtc) || null,
+  };
+}
+
+// Maps a job status to an i18n key plus params for the live counter line.
+export function describeAniSyncJobProgress(status) {
+  const s = normalizeAniSyncJobStatus(status);
+  const params = { considered: s.considered, synced: s.synced, failed: s.failed };
+  if (s.running) return { key: 'settings_anisync_sync_running', params: params, message: s.message };
+  if (s.finished && s.message) return { key: null, params: params, message: s.message };
+  if (s.finished) return { key: 'settings_anisync_sync_success', params: { count: s.synced }, message: '' };
+  return { key: null, params: params, message: '' };
+}
+
+// Starts a background sync (or joins the one already running); returns right away.
 export async function syncAniSyncNow(options) {
   const opts = options || {};
   const body = {
@@ -127,12 +156,51 @@ export async function syncAniSyncNow(options) {
     Range: opts.range || null,
   };
   const data = await postJson('/Jellio/anisync/sync-now', body);
+  const rawStatus = data && (data.Status || data.status);
+  const status = normalizeAniSyncJobStatus(rawStatus || {
+    Running: Boolean(data && (data.Started ?? data.started)),
+    SyncedCount: data && (data.SyncedCount ?? data.syncedCount),
+  });
   return {
-    syncedCount: Number(data && (data.SyncedCount ?? data.syncedCount)) || 0,
-    failedCount: Number(data && (data.FailedCount ?? data.failedCount)) || 0,
+    started: Boolean(data && (data.Started ?? data.started)),
+    status: status,
+    syncedCount: Number(data && (data.SyncedCount ?? data.syncedCount)) || status.synced,
+    failedCount: Number(data && (data.FailedCount ?? data.failedCount)) || status.failed,
     message: (data && (data.Message || data.message)) || '',
     settings: data && (data.Settings || data.settings) ? normalizeAniSyncSettings(data.Settings || data.settings) : null,
   };
+}
+
+export async function getAniSyncSyncStatus() {
+  const data = await getJson('/Jellio/anisync/sync-status');
+  return normalizeAniSyncJobStatus(data);
+}
+
+// Polls sync-status until the job is no longer running. A few failed polls in a row are tolerated
+// because the job keeps going on the server; onProgress gets every status that comes back.
+export async function waitForAniSyncJob(options) {
+  const opts = options || {};
+  const intervalMs = typeof opts.intervalMs === 'number' ? opts.intervalMs : 1500;
+  const maxPollErrors = typeof opts.maxPollErrors === 'number' ? opts.maxPollErrors : 5;
+  const sleep = opts.sleep || function (ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  };
+  const fetchStatus = opts.fetchStatus || getAniSyncSyncStatus;
+  let errors = 0;
+  let last = null;
+  for (;;) {
+    if (opts.signal && opts.signal.aborted) return last;
+    try {
+      last = await fetchStatus();
+      errors = 0;
+      if (typeof opts.onProgress === 'function') opts.onProgress(last);
+      if (!last.running) return last;
+    } catch (err) {
+      errors++;
+      if (errors > maxPollErrors) throw err;
+    }
+    await sleep(intervalMs);
+  }
 }
 
 export async function startAniSyncOAuth(service, redirectUri, clientId) {

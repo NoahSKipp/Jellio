@@ -230,27 +230,38 @@ public partial class AniSyncController(
     }
 
     [HttpPost("sync-now")]
-    public async Task<IActionResult> SyncNow([FromBody] SyncNowRequest? body, CancellationToken ct)
+    public IActionResult SyncNow([FromBody] SyncNowRequest? body)
     {
         if (!TryUser(out var userId))
         {
             return Unauthorized();
         }
 
-        var (syncedCount, failedCount, message) = await service.SyncRecentWatchedAsync(
+        var (started, status) = service.StartSyncJob(
             userId,
             body?.Service,
             Math.Clamp(body?.Limit ?? 5, 1, 20),
-            ct,
-            body?.Range).ConfigureAwait(false);
+            body?.Range);
 
-        return Ok(new
+        return Accepted(new
         {
-            SyncedCount = syncedCount,
-            FailedCount = failedCount,
-            Message = message,
-            Settings = service.GetSanitizedSettings(userId),
+            Started = started,
+            Status = status,
+            SyncedCount = status.Synced,
+            FailedCount = status.Failed,
+            Message = started ? "Sync started." : "A sync is already running.",
         });
+    }
+
+    [HttpGet("sync-status")]
+    public ActionResult<AniSyncJobStatus> GetSyncStatus()
+    {
+        if (!TryUser(out var userId))
+        {
+            return Unauthorized();
+        }
+
+        return Ok(service.GetSyncStatus(userId));
     }
 
     [HttpGet("oauth/start")]

@@ -23,6 +23,9 @@ import {
   disconnectAniSync,
   testAniSyncConnection,
   syncAniSyncNow,
+  getAniSyncSyncStatus,
+  waitForAniSyncJob,
+  describeAniSyncJobProgress,
   startAniSyncOAuth,
   startSimklPin,
   pollSimklPin,
@@ -2113,24 +2116,53 @@ function buildAniSyncCategory() {
 
       const syncNowBtn = el('button', 'jellio-settings-button jellio-settings-btn-secondary', t('settings_anisync_sync_now_btn'));
       syncNowBtn.type = 'button';
+      function setSyncBusy(busy) {
+        syncNowBtn.disabled = busy;
+        syncRangeSelect.disabled = busy;
+      }
+
+      function showSyncStatus(status) {
+        const view = describeAniSyncJobProgress(status);
+        if (view.key) statusMsg.textContent = t(view.key, view.params);
+        else if (view.message) statusMsg.textContent = view.message;
+      }
+
+      function followSyncJob() {
+        setSyncBusy(true);
+        return waitForAniSyncJob({ onProgress: showSyncStatus }).then(function (finalStatus) {
+          setSyncBusy(false);
+          if (finalStatus) showSyncStatus(finalStatus);
+          return getAniSyncSettings().then(function (updated) {
+            if (updated) {
+              currentSettings = updated;
+              renderAll();
+            }
+          }).catch(function () {});
+        }).catch(function (err) {
+          setSyncBusy(false);
+          statusMsg.textContent = (err && (err.serverMessage || err.message)) || t('status_error');
+        });
+      }
+
       syncNowBtn.addEventListener('click', function () {
-        syncNowBtn.disabled = true;
-        syncRangeSelect.disabled = true;
+        setSyncBusy(true);
         statusMsg.textContent = t('status_loading');
         syncAniSyncNow({ service: activeServiceId, limit: 5, range: syncRangeSelect.value }).then(function (res) {
-          syncNowBtn.disabled = false;
-          syncRangeSelect.disabled = false;
-          statusMsg.textContent = res.message || t('settings_anisync_sync_success', { count: res.syncedCount });
-          if (res.settings) {
-            currentSettings = res.settings;
-            renderAll();
-          }
+          showSyncStatus(res.status);
+          return followSyncJob();
         }).catch(function (err) {
-          syncNowBtn.disabled = false;
-          syncRangeSelect.disabled = false;
+          setSyncBusy(false);
           statusMsg.textContent = (err && (err.serverMessage || err.message)) || t('status_error');
         });
       });
+
+      // Pick up a job that is still running from an earlier visit to this page.
+      getAniSyncSyncStatus().then(function (status) {
+        if (status && status.running) {
+          showSyncStatus(status);
+          followSyncJob();
+        }
+      }).catch(function () {});
       actions.appendChild(syncNowBtn);
 
       const disconnectBtn = el('button', 'jellio-settings-button jellio-settings-button-danger', t('settings_anisync_disconnect_btn'));

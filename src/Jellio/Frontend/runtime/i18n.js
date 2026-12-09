@@ -284,6 +284,7 @@ const STRINGS = {
     settings_anisync_recent_activity_desc: 'History of recent scrobbles sent to anime tracking services.',
     settings_anisync_no_activity: 'No scrobble activity recorded yet.',
     settings_anisync_sync_success: 'Synced {count} item(s) successfully.',
+    settings_anisync_sync_running: 'Syncing in the background: {considered} checked, {synced} synced, {failed} failed.',
     settings_anisync_sync_failed: 'Sync completed with errors.',
     settings_anisync_connected_success: 'Connected to {service} as @{username}.',
     settings_anisync_disconnected_success: 'Disconnected {service}.',
