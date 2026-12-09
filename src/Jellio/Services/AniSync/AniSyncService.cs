@@ -457,6 +457,11 @@ public class AniSyncService(
                 }
             }
 
+            if (AllSuppressed(userId, targets.Select(svc => ResolveSeriesOrItemKey(item, svc))))
+            {
+                continue;
+            }
+
             if (considered > 0)
             {
                 await Task.Delay(isRangeSync ? 1200 : 300, ct).ConfigureAwait(false);
@@ -466,7 +471,12 @@ public class AniSyncService(
             foreach (var service in targets)
             {
                 stepWatch.Restart();
-                var ok = await SyncTargetWithServiceAsync(userId, service, item, syncTarget, ct).ConfigureAwait(false);
+                var result = await SyncTargetWithServiceAsync(userId, service, item, syncTarget, ct).ConfigureAwait(false);
+                if (result is not { } ok)
+                {
+                    continue;
+                }
+
                 logger.LogInformation(
                     "Jellio Ani-Sync: SyncTargetWithServiceAsync {Service} for '{Title}' took {ElapsedMs} ms (ok: {Ok})",
                     service,
@@ -524,10 +534,20 @@ public class AniSyncService(
                     continue;
                 }
 
+                if (AllSuppressed(userId, targets.Select(svc => $"{seriesKey}:{svc}")))
+                {
+                    continue;
+                }
+
                 considered++;
                 foreach (var service in targets)
                 {
-                    var ok = await SyncResolvedTargetWithServiceAsync(userId, service, $"{seriesKey}:{service}", syncTarget, ct).ConfigureAwait(false);
+                    var result = await SyncResolvedTargetWithServiceAsync(userId, service, $"{seriesKey}:{service}", syncTarget, ct).ConfigureAwait(false);
+                    if (result is not { } ok)
+                    {
+                        continue;
+                    }
+
                     if (ok)
                     {
                         synced++;
@@ -762,7 +782,7 @@ public class AniSyncService(
         return true;
     }
 
-    private Task<bool> SyncTargetWithServiceAsync(
+    private Task<bool?> SyncTargetWithServiceAsync(
         Guid userId,
         string service,
         BaseItem item,
@@ -773,7 +793,8 @@ public class AniSyncService(
         return SyncResolvedTargetWithServiceAsync(userId, service, linkKey, target, ct);
     }
 
-    private async Task<bool> SyncResolvedTargetWithServiceAsync(
+    // Null means the title is in the negative cache and no provider call was made.
+    private async Task<bool?> SyncResolvedTargetWithServiceAsync(
         Guid userId,
         string service,
         string linkKey,
@@ -788,6 +809,11 @@ public class AniSyncService(
 
         var effectiveClientId = creds.ClientId ?? GetServerClientId(service);
         var record = store.Load(userId);
+        if (AniSyncNegativeCache.IsSuppressed(record, linkKey, DateTime.UtcNow))
+        {
+            return null;
+        }
+
         record.MediaLinks.TryGetValue(linkKey, out var cachedRemoteId);
 
         // Entries already linked to other seasons of this series are not this season's.
@@ -850,12 +876,25 @@ public class AniSyncService(
 
         if (!string.IsNullOrWhiteSpace(outcome.ResolvedMediaId))
         {
-            store.Update(userId, r => r.MediaLinks[linkKey] = outcome.ResolvedMediaId);
+            store.Update(userId, r =>
+            {
+                r.MediaLinks[linkKey] = outcome.ResolvedMediaId;
+                AniSyncNegativeCache.Clear(r, linkKey);
+            });
+        }
+
+        var notFound = AniSyncNegativeCache.IsNotFound(outcome);
+        if (notFound)
+        {
+            store.Update(userId, r => AniSyncNegativeCache.Mark(r, linkKey, DateTime.UtcNow));
         }
 
         if (!outcome.Skipped || !outcome.Success)
         {
-            store.RecordSyncOutcome(userId, service, target.Title, target.EpisodeNumber, outcome.Success, outcome.Message, target.IsManga);
+            var message = notFound
+                ? $"{outcome.Message} Not searching again for {AniSyncNegativeCache.Ttl.TotalDays:0} days."
+                : outcome.Message;
+            store.RecordSyncOutcome(userId, service, target.Title, target.EpisodeNumber, outcome.Success, message, target.IsManga);
         }
 
         return outcome.Success;
@@ -1005,6 +1044,13 @@ public class AniSyncService(
         return null;
     }
 
+    private bool AllSuppressed(Guid userId, IEnumerable<string> linkKeys)
+    {
+        var record = store.Load(userId);
+        var now = DateTime.UtcNow;
+        return linkKeys.All(key => AniSyncNegativeCache.IsSuppressed(record, key, now));
+    }
+
     private AniSyncSyncTarget? BuildSyncTarget(BaseItem item, bool onlyAnimeItems)
     {
         if (item is Episode ep)
@@ -1087,22 +1133,27 @@ public class AniSyncService(
             return true;
         }
 
-        if (HasAnimeMarker(primary) || (child != null && HasAnimeMarker(child)))
+        if (HasAnimeMarker(primary, includeGenre: false) || (child != null && HasAnimeMarker(child, includeGenre: false)))
         {
             return true;
         }
 
-        return false;
+        // Metadata sources tag some Western cartoons with the "Anime" genre; those need a stronger signal.
+        var genreMatch = HasAnimeGenre(primary) || (child != null && HasAnimeGenre(child));
+        return genreMatch && AniSyncAnimeFilter.AcceptGenreOnlyMatch(primary.ProductionLocations);
     }
 
-    private static bool HasAnimeMarker(BaseItem item)
+    private static bool HasAnimeGenre(BaseItem item) =>
+        item.Genres != null && item.Genres.Any(g => g.Equals("anime", StringComparison.OrdinalIgnoreCase));
+
+    private static bool HasAnimeMarker(BaseItem item, bool includeGenre = true)
     {
         if (item.Tags != null && item.Tags.Any(t => t.Equals("anime", StringComparison.OrdinalIgnoreCase)))
         {
             return true;
         }
 
-        if (item.Genres != null && item.Genres.Any(g => g.Equals("anime", StringComparison.OrdinalIgnoreCase)))
+        if (includeGenre && HasAnimeGenre(item))
         {
             return true;
         }
