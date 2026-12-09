@@ -815,7 +815,23 @@ public class AniSyncService(
             }
         }
 
-        var outcome = await clients.SyncProgressAsync(creds, effectiveClientId, cachedRemoteId, effectiveTarget, ct).ConfigureAwait(false);
+        AniSyncSyncOutcome outcome;
+        try
+        {
+            outcome = await clients.SyncProgressAsync(creds, effectiveClientId, cachedRemoteId, effectiveTarget, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // A timeout or provider error on one item must not drop the items already synced.
+            logger.LogWarning(ex, "Jellio Ani-Sync: {Service} sync failed for '{Title}'", service, target.Title);
+            outcome = new AniSyncSyncOutcome(false, false, null, "Unexpected error: " + ex.Message);
+        }
+
+        // Saved per item so a cancelled or crashed run keeps everything finished before it.
 
         if (!string.IsNullOrWhiteSpace(outcome.NewAccessToken))
         {
