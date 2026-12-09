@@ -5,6 +5,22 @@ export { shouldShowChangelogNotification, hasSeenLatestChangelog, markLatestChan
 // LATEST_BIG_CHANGELOG_VERSION in runtime/changelogState.js.
 export const CHANGELOG_RELEASES = [
   {
+    "version": "1.121.0",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.121.0",
+    "summary": "Ani-Sync's Sync now no longer times out, and it stops retrying titles AniList cannot find.",
+    "highlights": [
+      {
+        "title": "Sync Now Runs in the Background",
+        "description": "Sync now in the Ani-Sync settings starts the sync on the server and shows live counts of what was checked, synced and failed, instead of waiting on one long request that timed out. Closing the page no longer loses progress."
+      },
+      {
+        "title": "Fewer Repeated Misses",
+        "description": "A title that AniList cannot find is remembered for a week, logged once and skipped on later runs. Western shows that only carry a plain Anime genre are no longer treated as anime, and the anime list refreshes in the background."
+      }
+    ]
+  },
+  {
     "version": "1.120.1",
     "title": "What's New in Jellio",
     "subtitle": "Version 1.120.1",
