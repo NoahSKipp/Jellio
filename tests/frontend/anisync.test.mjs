@@ -82,6 +82,10 @@ const {
   disconnectAniSync,
   testAniSyncConnection,
   syncAniSyncNow,
+  getAniSyncSyncStatus,
+  waitForAniSyncJob,
+  describeAniSyncJobProgress,
+  normalizeAniSyncJobStatus,
   startAniSyncOAuth,
   startSimklPin,
   pollSimklPin,
@@ -390,3 +394,94 @@ test('connectAniSync surfaces 400 error body on err.serverMessage', async () => 
   );
 });
 
+
+test('syncAniSyncNow returns right away with the started job status', async () => {
+  calls.length = 0;
+  handler = () => ({
+    status: 202,
+    body: {
+      Started: true,
+      Status: { Running: true, Finished: false, Considered: 0, Synced: 0, Failed: 0, Message: '', StartedUtc: '2026-12-01T10:00:00Z', FinishedUtc: null },
+      SyncedCount: 0,
+      FailedCount: 0,
+      Message: 'Sync started.',
+    },
+  });
+
+  const res = await syncAniSyncNow({ service: 'anilist', range: 'week' });
+  assert.equal(res.started, true);
+  assert.equal(res.status.running, true);
+  assert.equal(res.message, 'Sync started.');
+  assert.equal(JSON.parse(calls[0].init.body).Range, 'week');
+});
+
+test('getAniSyncSyncStatus maps the PascalCase status payload', async () => {
+  handler = (url) => {
+    assert.match(url, /\/Jellio\/anisync\/sync-status$/);
+    return {
+      status: 200,
+      body: { Running: false, Finished: true, Considered: 4, Synced: 3, Failed: 1, Message: 'Processed 4 item(s).', StartedUtc: 'a', FinishedUtc: 'b' },
+    };
+  };
+  const status = await getAniSyncSyncStatus();
+  assert.deepEqual(status, {
+    running: false, finished: true, considered: 4, synced: 3, failed: 1, message: 'Processed 4 item(s).', startedUtc: 'a', finishedUtc: 'b',
+  });
+});
+
+test('normalizeAniSyncJobStatus tolerates empty and malformed payloads', () => {
+  const empty = normalizeAniSyncJobStatus(null);
+  assert.equal(empty.running, false);
+  assert.equal(empty.considered, 0);
+  assert.equal(normalizeAniSyncJobStatus({ Considered: 'x', Synced: -2 }).synced, 0);
+});
+
+test('describeAniSyncJobProgress picks live, final and fallback text', () => {
+  const live = describeAniSyncJobProgress({ Running: true, Considered: 2, Synced: 1, Failed: 1 });
+  assert.equal(live.key, 'settings_anisync_sync_running');
+  assert.deepEqual(live.params, { considered: 2, synced: 1, failed: 1 });
+
+  const done = describeAniSyncJobProgress({ Finished: true, Message: 'Processed 2 item(s).' });
+  assert.equal(done.key, null);
+  assert.equal(done.message, 'Processed 2 item(s).');
+
+  const bare = describeAniSyncJobProgress({ Finished: true, Synced: 5 });
+  assert.equal(bare.key, 'settings_anisync_sync_success');
+  assert.deepEqual(bare.params, { count: 5 });
+});
+
+test('waitForAniSyncJob polls until the job stops and reports each status', async () => {
+  const statuses = [
+    { running: true, considered: 1 },
+    { running: true, considered: 2 },
+    { running: false, considered: 3, finished: true },
+  ];
+  const seen = [];
+  let sleeps = 0;
+  const final = await waitForAniSyncJob({
+    fetchStatus: async () => statuses.shift(),
+    sleep: async () => { sleeps++; },
+    onProgress: (s) => seen.push(s.considered),
+  });
+  assert.equal(final.finished, true);
+  assert.deepEqual(seen, [1, 2, 3]);
+  assert.equal(sleeps, 2);
+});
+
+test('waitForAniSyncJob survives a few failed polls but gives up after too many', async () => {
+  let n = 0;
+  const flaky = await waitForAniSyncJob({
+    fetchStatus: async () => {
+      n++;
+      if (n <= 2) throw new Error('network');
+      return { running: false, finished: true };
+    },
+    sleep: async () => {},
+  });
+  assert.equal(flaky.finished, true);
+
+  await assert.rejects(
+    waitForAniSyncJob({ fetchStatus: async () => { throw new Error('down'); }, sleep: async () => {}, maxPollErrors: 2 }),
+    /down/,
+  );
+});
