@@ -13,20 +13,13 @@ public static partial class AnimeCatalog
     // GelatoManager.AnimeTag.
     private const string AnimeTag = "anime";
 
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
-    private static readonly object CacheLock = new();
-    private static (DateTime At, HashSet<Guid> Ids)? _cache;
+    private static readonly RefreshingCache<IReadOnlySet<Guid>> Cache = new(TimeSpan.FromMinutes(10));
 
-    public static IReadOnlySet<Guid> GetIds(ILibraryManager libraryManager)
+    public static IReadOnlySet<Guid> GetIds(ILibraryManager libraryManager) =>
+        Cache.Get(() => Build(libraryManager));
+
+    private static IReadOnlySet<Guid> Build(ILibraryManager libraryManager)
     {
-        lock (CacheLock)
-        {
-            if (_cache is { } cached && DateTime.UtcNow - cached.At < CacheTtl)
-            {
-                return cached.Ids;
-            }
-        }
-
         var collections = libraryManager.GetItemList(new InternalItemsQuery
         {
             IncludeItemTypes = [BaseItemKind.BoxSet],
@@ -50,11 +43,6 @@ public static partial class AnimeCatalog
             {
                 ids.Add(child.Id);
             }
-        }
-
-        lock (CacheLock)
-        {
-            _cache = (DateTime.UtcNow, ids);
         }
 
         return ids;
