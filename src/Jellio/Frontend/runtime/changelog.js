@@ -5,6 +5,22 @@ export { shouldShowChangelogNotification, hasSeenLatestChangelog, markLatestChan
 // LATEST_BIG_CHANGELOG_VERSION in runtime/changelogState.js.
 export const CHANGELOG_RELEASES = [
   {
+    "version": "1.121.1",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.121.1",
+    "summary": "Ani-Sync now matches each season to the right AniList entry, including shows AniList splits into several entries.",
+    "highlights": [
+      {
+        "title": "Seasons Match the Right Entry",
+        "description": "Ani-Sync checks the entry it finds against the season's air date and episode count. When a season does not fit, it follows AniList's prequel and sequel entries and maps the episode onto the right one, so a season that AniList splits into stages, like JoJo's Steel Ball Run, lands on the right entries."
+      },
+      {
+        "title": "Wrong Links Fix Themselves",
+        "description": "A season that was linked to the wrong entry before is checked again on the next sync, and a fresh search finds the right one. Skipped episodes now write the matched AniList title to the log, and matches for later seasons show the AniList title and id in the Ani-Sync log. Progress already written to a wrong entry has to be corrected on AniList."
+      }
+    ]
+  },
+  {
     "version": "1.121.0",
     "title": "What's New in Jellio",
     "subtitle": "Version 1.121.0",
