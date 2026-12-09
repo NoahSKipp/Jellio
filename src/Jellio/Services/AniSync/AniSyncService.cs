@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -357,6 +358,8 @@ public class AniSyncService(
         };
         int queryLimit = isRangeSync ? Math.Clamp(effectiveLimit * 4, 200, 4000) : Math.Clamp(effectiveLimit * 4, 10, 80);
 
+        var totalWatch = Stopwatch.StartNew();
+        var stepWatch = Stopwatch.StartNew();
         var playedItems = libraryManager.GetItemList(new InternalItemsQuery(user)
         {
             IncludeItemTypes = [BaseItemKind.Episode, BaseItemKind.Movie],
@@ -365,6 +368,19 @@ public class AniSyncService(
             Recursive = true,
             Limit = queryLimit,
         }) ?? [];
+        logger.LogInformation(
+            "Jellio Ani-Sync: played-items query returned {Count} item(s) in {ElapsedMs} ms (range {Range}, limit {Limit})",
+            playedItems.Count,
+            stepWatch.ElapsedMilliseconds,
+            normalizedRange,
+            queryLimit);
+
+        if (record.OnlyAnimeItems)
+        {
+            stepWatch.Restart();
+            var catalogSize = AnimeCatalog.GetIds(libraryManager).Count;
+            logger.LogInformation("Jellio Ani-Sync: AnimeCatalog.GetIds returned {Count} id(s) in {ElapsedMs} ms", catalogSize, stepWatch.ElapsedMilliseconds);
+        }
 
         int synced = 0;
         int failed = 0;
@@ -387,7 +403,13 @@ public class AniSyncService(
                 }
             }
 
+            stepWatch.Restart();
             var syncTarget = BuildSyncTarget(item, record.OnlyAnimeItems);
+            logger.LogInformation(
+                "Jellio Ani-Sync: BuildSyncTarget for '{Title}' took {ElapsedMs} ms (accepted: {Accepted})",
+                item.Name,
+                stepWatch.ElapsedMilliseconds,
+                syncTarget != null);
             if (syncTarget == null)
             {
                 continue;
@@ -412,7 +434,14 @@ public class AniSyncService(
             considered++;
             foreach (var service in targets)
             {
+                stepWatch.Restart();
                 var ok = await SyncTargetWithServiceAsync(userId, service, item, syncTarget, ct).ConfigureAwait(false);
+                logger.LogInformation(
+                    "Jellio Ani-Sync: SyncTargetWithServiceAsync {Service} for '{Title}' took {ElapsedMs} ms (ok: {Ok})",
+                    service,
+                    syncTarget.Title,
+                    stepWatch.ElapsedMilliseconds,
+                    ok);
                 if (ok)
                 {
                     synced++;
@@ -477,6 +506,13 @@ public class AniSyncService(
                 }
             }
         }
+
+        logger.LogInformation(
+            "Jellio Ani-Sync: sync finished in {ElapsedMs} ms ({Considered} considered, {Synced} synced, {Failed} failed)",
+            totalWatch.ElapsedMilliseconds,
+            considered,
+            synced,
+            failed);
 
         if (considered == 0)
         {
