@@ -492,10 +492,12 @@ public class AniSyncProviderClients(
         string token,
         string? cachedMediaId,
         AniSyncSyncTarget target,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool freshSearch = false)
     {
         int mediaId = 0;
         var isExplicit = false;
+        var fromCachedId = false;
         var validate = !target.IsManga && !target.IsMovie;
         int? localEpisode = null;
         IReadOnlyList<AniSyncSeasonSegment>? outSegments = null;
@@ -516,6 +518,7 @@ public class AniSyncProviderClients(
         else if (!string.IsNullOrEmpty(cachedMediaId) && int.TryParse(cachedMediaId, out var parsedCached) && parsedCached > 0)
         {
             mediaId = parsedCached;
+            fromCachedId = true;
         }
         else
         {
@@ -639,6 +642,26 @@ public class AniSyncProviderClients(
                 }
                 else if (resolution.Verdict == AniListSeasonMapper.Verdict.Rejected)
                 {
+                    if (fromCachedId && !freshSearch)
+                    {
+                        // A stale cached link: forget it and search again once, without that entry.
+                        logger.LogInformation(
+                            "Jellio Ani-Sync: cached AniList entry #{MediaId} '{AniTitle}' does not fit '{Title}' season {Season} episode {Episode}, searching again",
+                            mediaId,
+                            parsed.Title,
+                            target.Title,
+                            target.SeasonNumber,
+                            target.EpisodeNumber);
+                        var excluded = (target.OtherSeasonMediaIds ?? Enumerable.Empty<int>()).Append(mediaId).Distinct().ToList();
+                        var retry = await SyncAniListAsync(
+                            token,
+                            null,
+                            target with { CachedSegments = null, OtherSeasonMediaIds = excluded },
+                            ct,
+                            freshSearch: true).ConfigureAwait(false);
+                        return retry.Success || !retry.Skipped ? retry : retry with { DropLink = true };
+                    }
+
                     logger.LogInformation(
                         "Jellio Ani-Sync: AniList entry #{MediaId} '{AniTitle}' does not fit '{Title}' season {Season} episode {Episode} (premiere {Premiere:yyyy-MM-dd}), link dropped",
                         mediaId,
