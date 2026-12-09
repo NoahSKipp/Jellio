@@ -52,7 +52,9 @@ public record AniSyncSyncTarget(
     Dictionary<string, string> ProviderIds,
     bool IsManga = false,
     int? SeasonYear = null,
-    IReadOnlyCollection<int>? OtherSeasonMediaIds = null);
+    IReadOnlyCollection<int>? OtherSeasonMediaIds = null,
+    DateTime? SeasonPremiereDate = null,
+    IReadOnlyList<AniSyncSeasonSegment>? CachedSegments = null);
 
 public record AniSyncSyncOutcome(
     bool Success,
@@ -61,7 +63,9 @@ public record AniSyncSyncOutcome(
     string Message,
     string? NewAccessToken = null,
     string? NewRefreshToken = null,
-    DateTime? NewExpiresAtUtc = null);
+    DateTime? NewExpiresAtUtc = null,
+    bool DropLink = false,
+    IReadOnlyList<AniSyncSeasonSegment>? Segments = null);
 
 public class AniSyncProviderClients(
     IHttpClientFactory httpClientFactory,
@@ -491,9 +495,23 @@ public class AniSyncProviderClients(
         CancellationToken ct)
     {
         int mediaId = 0;
+        var isExplicit = false;
+        var validate = !target.IsManga && !target.IsMovie;
+        int? localEpisode = null;
+        IReadOnlyList<AniSyncSeasonSegment>? outSegments = null;
         if (target.ProviderIds.TryGetValue("AniList", out var explicitId) && int.TryParse(explicitId, out var parsedExplicit) && parsedExplicit > 0)
         {
             mediaId = parsedExplicit;
+            isExplicit = true;
+        }
+        else if (validate
+            && target.CachedSegments is { Count: > 0 }
+            && target.EpisodeNumber is > 0
+            && AniListSeasonMapper.Locate(target.CachedSegments, target.EpisodeNumber.Value) is { } cachedLoc)
+        {
+            mediaId = cachedLoc.MediaId;
+            localEpisode = cachedLoc.LocalEpisode;
+            outSegments = target.CachedSegments;
         }
         else if (!string.IsNullOrEmpty(cachedMediaId) && int.TryParse(cachedMediaId, out var parsedCached) && parsedCached > 0)
         {
@@ -526,7 +544,7 @@ public class AniSyncProviderClients(
             {
                 var searchRes = await QueryAniListAsync(
                     token,
-                    $"query ($search: String) {{ Page(perPage: 10) {{ media(search: $search, type: {mediaType}) {{ id episodes chapters startDate {{ year }} title {{ romaji english }} }} }} }}",
+                    $"query ($search: String) {{ Page(perPage: 10) {{ media(search: $search, type: {mediaType}) {{ id format episodes chapters startDate {{ year month day }} endDate {{ year month day }} title {{ romaji english }} }} }} }}",
                     new JsonObject { ["search"] = candidate },
                     ct).ConfigureAwait(false);
 
@@ -569,40 +587,111 @@ public class AniSyncProviderClients(
         }
 
         var mediaIdStr = mediaId.ToString(CultureInfo.InvariantCulture);
-        var entryRes = await QueryAniListAsync(
-            token,
-            "query ($id: Int) { Media(id: $id) { episodes chapters mediaListEntry { status progress } } }",
-            new JsonObject { ["id"] = mediaId },
-            ct).ConfigureAwait(false);
-
-        if (entryRes.Data == null)
+        var fetched = await FetchAniListEntryAsync(token, mediaId, ct).ConfigureAwait(false);
+        if (fetched.Error != null)
         {
-            if (entryRes.StatusCode == HttpStatusCode.TooManyRequests)
+            return fetched.Error;
+        }
+
+        var media = fetched.Media!;
+
+        // A cached or searched entry must fit the season's dates and the episode; otherwise follow the sequel chain.
+        if (validate && !isExplicit && outSegments == null)
+        {
+            var parsed = AniListMedia.FromJson(media);
+            if (parsed != null && !AniListSeasonMapper.Fits(parsed, target.SeasonPremiereDate, target.EpisodeNumber))
             {
-                return new AniSyncSyncOutcome(false, false, mediaIdStr, "AniList rate limit reached (HTTP 429) while loading media entry.");
+                var graph = new Dictionary<int, AniListMedia> { [mediaId] = parsed };
+                var chainError = await LoadAniListChainAsync(token, graph, mediaId, "SEQUEL", ct).ConfigureAwait(false);
+                if (chainError != null)
+                {
+                    return chainError;
+                }
+
+                var resolution = AniListSeasonMapper.Resolve(graph, mediaId, target.SeasonPremiereDate, target.EpisodeNumber);
+                if (resolution.Verdict != AniListSeasonMapper.Verdict.Mapped)
+                {
+                    chainError = await LoadAniListChainAsync(token, graph, mediaId, "PREQUEL", ct).ConfigureAwait(false);
+                    if (chainError != null)
+                    {
+                        return chainError;
+                    }
+
+                    resolution = AniListSeasonMapper.Resolve(graph, mediaId, target.SeasonPremiereDate, target.EpisodeNumber);
+                }
+
+                if (resolution.Verdict == AniListSeasonMapper.Verdict.Mapped)
+                {
+                    outSegments = resolution.Segments;
+                    localEpisode = resolution.LocalEpisode;
+                    if (resolution.MediaId != mediaId)
+                    {
+                        mediaId = resolution.MediaId;
+                        mediaIdStr = mediaId.ToString(CultureInfo.InvariantCulture);
+                        fetched = await FetchAniListEntryAsync(token, mediaId, ct).ConfigureAwait(false);
+                        if (fetched.Error != null)
+                        {
+                            return fetched.Error;
+                        }
+
+                        media = fetched.Media!;
+                    }
+                }
+                else if (resolution.Verdict == AniListSeasonMapper.Verdict.Rejected)
+                {
+                    logger.LogInformation(
+                        "Jellio Ani-Sync: AniList entry #{MediaId} '{AniTitle}' does not fit '{Title}' season {Season} episode {Episode} (premiere {Premiere:yyyy-MM-dd}), link dropped",
+                        mediaId,
+                        parsed.Title,
+                        target.Title,
+                        target.SeasonNumber,
+                        target.EpisodeNumber,
+                        target.SeasonPremiereDate);
+                    return new AniSyncSyncOutcome(
+                        false,
+                        true,
+                        null,
+                        $"Could not find an AniList entry that fits '{target.Title}' season {target.SeasonNumber} episode {target.EpisodeNumber} (matched '{parsed.Title}' #{mediaId}, started {parsed.Start?.Year}).",
+                        DropLink: true);
+                }
             }
-
-            var statusSuffix = entryRes.StatusCode.HasValue ? $" (HTTP {(int)entryRes.StatusCode.Value})" : string.Empty;
-            return new AniSyncSyncOutcome(false, false, mediaIdStr, $"Failed to query AniList media entry{statusSuffix}.");
         }
 
-        var media = entryRes.Data["Media"];
-        if (media == null)
-        {
-            return new AniSyncSyncOutcome(false, false, mediaIdStr, "Failed to query AniList media entry.");
-        }
+        AniSyncSyncOutcome Out(AniSyncSyncOutcome o) =>
+            outSegments == null ? o : o with { Segments = outSegments };
 
         var existingProgress = ReadInt(media["mediaListEntry"]?["progress"]) ?? 0;
         var existingStatus = media["mediaListEntry"]?["status"]?.GetValue<string>();
         var totalUnits = target.IsManga ? ReadInt(media["chapters"]) : ReadInt(media["episodes"]);
         var desiredProgress = (!target.IsManga && target.IsMovie)
             ? (totalUnits ?? 1)
-            : Math.Max(1, target.EpisodeNumber ?? 1);
+            : Math.Max(1, localEpisode ?? target.EpisodeNumber ?? 1);
         var unitLabel = target.IsManga ? "chapter" : "episode";
+
+        // Name the matched entry in the log when it is not an obvious one.
+        var aniTitle = AniListMedia.FromJson(media)?.Title;
+        var note = string.Empty;
+        if (!target.IsManga && !target.IsMovie && (outSegments != null || target.SeasonNumber is > 1))
+        {
+            var mapped = localEpisode is { } local && local != target.EpisodeNumber
+                ? $", S{target.SeasonNumber ?? 1:D2}E{target.EpisodeNumber ?? 1:D2} is episode {local}"
+                : string.Empty;
+            note = $" [{aniTitle ?? "?"} #{mediaIdStr}{mapped}]";
+        }
 
         if (desiredProgress <= existingProgress && (existingStatus == "CURRENT" || existingStatus == "COMPLETED"))
         {
-            return new AniSyncSyncOutcome(true, true, mediaIdStr, $"Already at {unitLabel} {existingProgress} on AniList.");
+            logger.LogDebug(
+                "Jellio Ani-Sync: AniList #{MediaId} '{AniTitle}' is already at {Unit} {Existing}, wanted {Desired} for '{Title}' S{Season}E{Episode}",
+                mediaId,
+                aniTitle,
+                unitLabel,
+                existingProgress,
+                desiredProgress,
+                target.Title,
+                target.SeasonNumber,
+                target.EpisodeNumber);
+            return Out(new AniSyncSyncOutcome(true, true, mediaIdStr, $"Already at {unitLabel} {existingProgress} on AniList{note}."));
         }
 
         var nextStatus = (target.IsCompleted || (!target.IsManga && target.IsMovie) || (totalUnits is > 0 && desiredProgress >= totalUnits.Value))
@@ -624,19 +713,83 @@ public class AniSyncProviderClients(
         {
             if (savedRes.StatusCode == HttpStatusCode.TooManyRequests)
             {
-                return new AniSyncSyncOutcome(false, false, mediaIdStr, "AniList rate limit reached (HTTP 429) while saving progress.");
+                return Out(new AniSyncSyncOutcome(false, false, mediaIdStr, "AniList rate limit reached (HTTP 429) while saving progress."));
             }
 
             var statusSuffix = savedRes.StatusCode.HasValue ? $" (HTTP {(int)savedRes.StatusCode.Value})" : string.Empty;
-            return new AniSyncSyncOutcome(false, false, mediaIdStr, $"AniList rejected progress update{statusSuffix}.");
+            return Out(new AniSyncSyncOutcome(false, false, mediaIdStr, $"AniList rejected progress update{statusSuffix}."));
         }
 
         if (savedRes.Data["SaveMediaListEntry"] == null)
         {
-            return new AniSyncSyncOutcome(false, false, mediaIdStr, "AniList rejected progress update.");
+            return Out(new AniSyncSyncOutcome(false, false, mediaIdStr, "AniList rejected progress update."));
         }
 
-        return new AniSyncSyncOutcome(true, false, mediaIdStr, $"Synced {unitLabel} {Math.Max(existingProgress, desiredProgress)} ({nextStatus.ToLowerInvariant()}) on AniList.");
+        return Out(new AniSyncSyncOutcome(true, false, mediaIdStr, $"Synced {unitLabel} {Math.Max(existingProgress, desiredProgress)} ({nextStatus.ToLowerInvariant()}) on AniList{note}."));
+    }
+
+    private readonly record struct AniListEntryResult(JsonNode? Media, AniSyncSyncOutcome? Error);
+
+    private const string AniListEntryQuery =
+        "query ($id: Int) { Media(id: $id) { id format episodes chapters startDate { year month day } endDate { year month day } title { romaji english } "
+        + "relations { edges { relationType node { id format startDate { year month day } episodes title { romaji english } } } } "
+        + "mediaListEntry { status progress } } }";
+
+    private async Task<AniListEntryResult> FetchAniListEntryAsync(string token, int mediaId, CancellationToken ct)
+    {
+        var mediaIdStr = mediaId.ToString(CultureInfo.InvariantCulture);
+        var entryRes = await QueryAniListAsync(token, AniListEntryQuery, new JsonObject { ["id"] = mediaId }, ct).ConfigureAwait(false);
+        if (entryRes.Data == null)
+        {
+            if (entryRes.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                return new AniListEntryResult(null, new AniSyncSyncOutcome(false, false, mediaIdStr, "AniList rate limit reached (HTTP 429) while loading media entry."));
+            }
+
+            var statusSuffix = entryRes.StatusCode.HasValue ? $" (HTTP {(int)entryRes.StatusCode.Value})" : string.Empty;
+            return new AniListEntryResult(null, new AniSyncSyncOutcome(false, false, mediaIdStr, $"Failed to query AniList media entry{statusSuffix}."));
+        }
+
+        var media = entryRes.Data["Media"];
+        return media == null
+            ? new AniListEntryResult(null, new AniSyncSyncOutcome(false, false, mediaIdStr, "Failed to query AniList media entry."))
+            : new AniListEntryResult(media, null);
+    }
+
+    // Loads the sequel or prequel entries after startId into the graph, a capped number of hops.
+    private async Task<AniSyncSyncOutcome?> LoadAniListChainAsync(
+        string token,
+        Dictionary<int, AniListMedia> graph,
+        int startId,
+        string relationType,
+        CancellationToken ct)
+    {
+        var current = graph[startId];
+        for (var hop = 0; hop < AniListSeasonMapper.MaxHops; hop++)
+        {
+            var nextId = AniListSeasonMapper.NextId(current, relationType, graph, new HashSet<int>(graph.Keys));
+            if (nextId is not { } id)
+            {
+                break;
+            }
+
+            var fetched = await FetchAniListEntryAsync(token, id, ct).ConfigureAwait(false);
+            if (fetched.Error != null)
+            {
+                return fetched.Error with { ResolvedMediaId = null };
+            }
+
+            var node = AniListMedia.FromJson(fetched.Media);
+            if (node == null)
+            {
+                break;
+            }
+
+            graph[node.Id] = node;
+            current = node;
+        }
+
+        return null;
     }
 
     private async Task<AniListQueryResult> QueryAniListAsync(string token, string query, JsonObject variables, CancellationToken ct)
@@ -1191,9 +1344,18 @@ public class AniSyncProviderClients(
                 best = pool.FirstOrDefault(m => ReadInt(m?["startDate"]?["year"]) == yr);
             }
         }
-        else if (target.SeasonYear is { } seasonYear)
+        else
         {
-            best = pool.FirstOrDefault(m => ReadInt(m?["startDate"]?["year"]) == seasonYear);
+            if (target.SeasonPremiereDate != null)
+            {
+                best = pool.FirstOrDefault(m => AniListMedia.FromJson(m) is { } media
+                    && AniListSeasonMapper.Fits(media, target.SeasonPremiereDate, target.EpisodeNumber));
+            }
+
+            if (best == null && target.SeasonYear is { } seasonYear)
+            {
+                best = pool.FirstOrDefault(m => ReadInt(m?["startDate"]?["year"]) == seasonYear);
+            }
         }
 
         return best ?? pool[0];

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text.Json.Nodes;
 using Jellio.Services.AniSync;
@@ -54,5 +55,23 @@ public class AniListMatchTests
         var best = AniSyncProviderClients.ChooseAniListMatch(Results(), Target(7, others: new[] { 100 }));
         Assert.Equal(200, IdOf(best));
         Assert.Equal(100, IdOf(AniSyncProviderClients.ChooseAniListMatch(Results(), Target(7))));
+    }
+
+    [Fact]
+    public void SeasonSearchPrefersTheEntryThatFitsTheSeasonDate()
+    {
+        var results = JsonNode.Parse("""
+            [
+              { "id": 131942, "format": "TV", "episodes": 12, "startDate": { "year": 2021, "month": 12, "day": 1 }, "endDate": { "year": 2022, "month": 12, "day": 1 } },
+              { "id": 210482, "format": "TV", "episodes": 11, "startDate": { "year": 2026, "month": 4, "day": 2 }, "endDate": { "year": null, "month": null, "day": null } }
+            ]
+            """)!.AsArray();
+        var target = new AniSyncSyncTarget(
+            "JoJo's Bizarre Adventure", null, 2012, 6, 5, false, false, new Dictionary<string, string>(),
+            SeasonPremiereDate: new DateTime(2026, 4, 2));
+
+        var best = AniSyncProviderClients.ChooseAniListMatch(results, target);
+
+        Assert.Equal(210482, best!["id"]!.GetValue<int>());
     }
 }

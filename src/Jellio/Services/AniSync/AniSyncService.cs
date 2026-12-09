@@ -827,6 +827,11 @@ public class AniSyncService(
         }
 
         record.MediaLinks.TryGetValue(linkKey, out var cachedRemoteId);
+        record.MediaSegments.TryGetValue(linkKey, out var cachedSegments);
+        if (cachedSegments is { Count: > 0 })
+        {
+            target = target with { CachedSegments = cachedSegments };
+        }
 
         // Entries already linked to other seasons of this series are not this season's.
         var effectiveTarget = target;
@@ -840,7 +845,13 @@ public class AniSyncService(
                     && pair.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
                     && pair.Key.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
                 .Select(pair => int.TryParse(pair.Value, out var id) ? id : 0)
+                .Concat(record.MediaSegments
+                    .Where(pair => pair.Key != linkKey
+                        && pair.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                        && pair.Key.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                    .SelectMany(pair => pair.Value.Select(seg => seg.MediaId)))
                 .Where(id => id > 0)
+                .Distinct()
                 .ToList();
             if (others.Count > 0)
             {
@@ -886,11 +897,30 @@ public class AniSyncService(
                 makeActive: false);
         }
 
-        if (!string.IsNullOrWhiteSpace(outcome.ResolvedMediaId))
+        if (outcome.DropLink)
+        {
+            // The remembered entry does not fit this season; forget it so a later sync matches again.
+            store.Update(userId, r =>
+            {
+                r.MediaLinks.Remove(linkKey);
+                r.MediaSegments.Remove(linkKey);
+            });
+        }
+        else if (outcome.Segments is { Count: > 0 } segments)
+        {
+            store.Update(userId, r =>
+            {
+                r.MediaLinks[linkKey] = segments[0].MediaId.ToString(CultureInfo.InvariantCulture);
+                r.MediaSegments[linkKey] = segments.ToList();
+                AniSyncNegativeCache.Clear(r, linkKey);
+            });
+        }
+        else if (!string.IsNullOrWhiteSpace(outcome.ResolvedMediaId))
         {
             store.Update(userId, r =>
             {
                 r.MediaLinks[linkKey] = outcome.ResolvedMediaId;
+                r.MediaSegments.Remove(linkKey);
                 AniSyncNegativeCache.Clear(r, linkKey);
             });
         }
@@ -1063,6 +1093,42 @@ public class AniSyncService(
         return linkKeys.All(key => AniSyncNegativeCache.IsSuppressed(record, key, now));
     }
 
+    // The date the season's first episode aired: the season's own date, else its first
+    // episode, else this episode's date moved back by its weekly position.
+    private DateTime? ResolveSeasonPremiere(Episode ep)
+    {
+        try
+        {
+            if (ep.Season?.PremiereDate is { } seasonDate)
+            {
+                return seasonDate;
+            }
+
+            if (ep.Season != null)
+            {
+                var first = libraryManager.GetItemList(new InternalItemsQuery
+                {
+                    ParentId = ep.Season.Id,
+                    IncludeItemTypes = [BaseItemKind.Episode],
+                })?.Where(e => e.PremiereDate != null).OrderBy(e => e.IndexNumber ?? int.MaxValue).FirstOrDefault();
+                if (first?.PremiereDate is { } firstDate)
+                {
+                    return firstDate;
+                }
+            }
+
+            if (ep.PremiereDate is { } epDate)
+            {
+                return epDate.AddDays(-7 * Math.Max(0, (ep.IndexNumber ?? 1) - 1));
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
+    }
+
     private AniSyncSyncTarget? BuildSyncTarget(BaseItem item, bool onlyAnimeItems)
     {
         if (item is Episode ep)
@@ -1112,7 +1178,8 @@ public class AniSyncService(
                 IsMovie: false,
                 IsCompleted: false,
                 providerIds,
-                SeasonYear: seasonYear);
+                SeasonYear: seasonYear,
+                SeasonPremiereDate: ResolveSeasonPremiere(ep));
         }
 
         if (item is Movie movie)

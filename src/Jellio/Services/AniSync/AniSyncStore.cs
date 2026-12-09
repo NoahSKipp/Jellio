@@ -98,6 +98,10 @@ public class AniSyncUserRecord
     // Maps "seriesKey:service" -> remote numeric/string media id to skip repeat lookups.
     public Dictionary<string, string> MediaLinks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    // Maps a link key to the AniList entries a season spans ("seriesKey:sN:service" -> segments).
+    // MediaLinks keeps the first entry's id as a plain string, so older readers still work.
+    public Dictionary<string, List<AniSyncSeasonSegment>> MediaSegments { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     // Maps a link key to the time until which a provider "not found" answer is trusted.
     public Dictionary<string, DateTime> NotFoundUntil { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
