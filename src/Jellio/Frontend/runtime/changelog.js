@@ -5,9 +5,9 @@ export { shouldShowChangelogNotification, hasSeenLatestChangelog, markLatestChan
 // LATEST_BIG_CHANGELOG_VERSION in runtime/changelogState.js.
 export const CHANGELOG_RELEASES = [
   {
-    "version": "1.121.1",
+    "version": "1.122.0",
     "title": "What's New in Jellio",
-    "subtitle": "Version 1.121.1",
+    "subtitle": "Version 1.122.0",
     "summary": "Ani-Sync now matches each season to the right AniList entry, including shows AniList splits into several entries.",
     "highlights": [
       {
