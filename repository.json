@@ -8,6 +8,14 @@
     "owner": "NoahSKipp",
     "versions": [
       {
+        "changelog": "## [1.122.0] - 2026-12-10\n\n### 🚀 Features\n\n- *(anisync)* Map season episodes onto the AniList sequel chain\n\n### 🐛 Bug Fixes\n\n- *(anisync)* Validate AniList matches against the season and episode\n- *(anisync)* Search again when a cached AniList link fails validation\n\n### 📚 Documentation\n\n- *(changelog)* Add What's New entry for 1.121.1\n\n### 🧪 Testing\n\n- *(anisync)* Write fake AniList dates as plain numbers\n",
+        "checksum": "3096c4625eeac18f74c096f88f52843a",
+        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.122.0/jellio_1.122.0.0.zip",
+        "targetAbi": "10.11.11.0",
+        "timestamp": "2026-12-10T01:41:56Z",
+        "version": "1.122.0"
+      },
+      {
         "changelog": "## [1.121.0] - 2026-12-09\n\n### 🚀 Features\n\n- *(anisync)* Remember titles not found on a provider and tighten the anime genre match\n\n### 🐛 Bug Fixes\n\n- *(anisync)* Run sync-now as a background job with status polling\n- *(anisync)* Keep per-item progress when one item fails or the run is cancelled\n\n### 📚 Documentation\n\n- *(changelog)* Add What's New entry for 1.121.0\n\n### ⚡ Performance\n\n- *(anime)* Single-flight AnimeCatalog rebuild that serves the stale set meanwhile\n- *(anisync)* Space provider calls instead of every candidate item\n\n### 🧪 Testing\n\n- *(anisync)* Cover the sync job, negative cache, refreshing cache and polling\n\n### ⚙️ Miscellaneous Tasks\n\n- *(anisync)* Log timing of each sync step\n",
         "checksum": "4d4c61039b8d6c37ec9d026a36b386b8",
         "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.121.0/jellio_1.121.0.0.zip",
@@ -238,14 +246,6 @@
         "targetAbi": "10.11.11.0",
         "timestamp": "2026-11-10T21:11:33Z",
         "version": "1.109.0"
-      },
-      {
-        "changelog": "## [1.108.0] - 2026-11-08\n\n### 🚀 Features\n\n- *(nowplaying)* Include UserId in Now Playing sessions endpoint\n\n### 📚 Documentation\n\n- Add 1.108.0 release notes to What's New changelog\n",
-        "checksum": "2592f65543727630fcdbca2ecefacc95",
-        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.108.0/jellio_1.108.0.0.zip",
-        "targetAbi": "10.11.11.0",
-        "timestamp": "2026-11-08T01:12:45Z",
-        "version": "1.108.0"
       }
     ]
   }
