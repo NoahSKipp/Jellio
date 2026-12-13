@@ -250,31 +250,50 @@ function topGenres(history) {
     });
 }
 
-async function buildTopPicksRow(history, exclude) {
-  if (!topPicksBackendCache) {
-    topPicksBackendCache = getTopPicksRecommendations(ROW_SIZE).catch(function () {
-      return [];
-    });
+const MIN_BACKEND_TOP_PICKS = 12;
+
+export const RECOMMENDATION_SLOTS = { genres: 0, seasonal: 10, completed: 20, nextUp: 40 };
+
+export function selectBackendTopPicks(backendItems, exclude, limit) {
+  const seen = exclude || {};
+  const cap = limit || ROW_SIZE;
+  const chosen = [];
+  const seenFranchise = new Set();
+  const list = Array.isArray(backendItems) ? backendItems : [];
+
+  for (let i = 0; i < list.length && chosen.length < cap; i++) {
+    const item = list[i];
+    if (!item || !item.Id) continue;
+    if (seen[item.Id] || seen[titleKey(item)]) continue;
+    if (!notPlayed(item) || !notDislikedItem(item)) continue;
+    if (item.CommunityRating && item.CommunityRating < MIN_RATING) continue;
+    const fKey = franchiseKey(item);
+    if (fKey && seenFranchise.has(fKey)) continue;
+    if (fKey) seenFranchise.add(fKey);
+    chosen.push(item);
   }
 
-  const topSeeds = history
+  return chosen;
+}
+
+async function buildFallbackTopPicksRow(history, backendItems, exclude) {
+  const seen = exclude || {};
+  const list = Array.isArray(history) ? history : [];
+  const topSeeds = list
     .filter(notDislikedItem)
     .slice()
     .sort(function (a, b) { return seedWeight(b) - seedWeight(a); })
     .slice(0, 5);
 
-  const [backendItems, seedEntriesList] = await Promise.all([
-    topPicksBackendCache,
-    fetchSeedCandidates(topSeeds),
-  ]);
+  const seedEntriesList = await fetchSeedCandidates(topSeeds);
 
   const combinedScores = new Map();
-  const historyIds = new Set(history.map(function (h) { return h.Id; }));
+  const historyIds = new Set(list.map(function (h) { return h.Id; }));
 
   // Backend curated TMDB collaborative + library affinity items lead Top Picks
   (backendItems || []).forEach(function (item, index) {
     if (!item || !item.Id) return;
-    if (historyIds.has(item.Id) || exclude[item.Id] || exclude[titleKey(item)]) return;
+    if (historyIds.has(item.Id) || seen[item.Id] || seen[titleKey(item)]) return;
     if (!notPlayed(item) || !notDislikedItem(item)) return;
     if (item.CommunityRating && item.CommunityRating < MIN_RATING) return;
     combinedScores.set(item.Id, {
@@ -291,7 +310,7 @@ async function buildTopPicksRow(history, exclude) {
     entries.forEach(function (entry) {
       const item = entry && entry.item;
       if (!item || !item.Id || item.Id === seed.Id) return;
-      if (historyIds.has(item.Id) || exclude[item.Id] || exclude[titleKey(item)]) return;
+      if (historyIds.has(item.Id) || seen[item.Id] || seen[titleKey(item)]) return;
       if (!notPlayed(item) || !notDislikedItem(item)) return;
       if (item.CommunityRating && item.CommunityRating < MIN_RATING) return;
 
@@ -310,7 +329,7 @@ async function buildTopPicksRow(history, exclude) {
 
   // Fallback fill with top weighted genres if still under ROW_SIZE
   if (combinedScores.size < ROW_SIZE) {
-    const fallbackGenres = topGenres(history).slice(0, 2);
+    const fallbackGenres = topGenres(list).slice(0, 2);
     if (fallbackGenres.length) {
       const lists = await Promise.all(
         fallbackGenres.map(function (genre) {
@@ -320,7 +339,7 @@ async function buildTopPicksRow(history, exclude) {
       lists.forEach(function (items, gIdx) {
         (items || []).forEach(function (item, rankIdx) {
           if (!item || !item.Id || combinedScores.has(item.Id)) return;
-          if (historyIds.has(item.Id) || exclude[item.Id] || exclude[titleKey(item)]) return;
+          if (historyIds.has(item.Id) || seen[item.Id] || seen[titleKey(item)]) return;
           if (!notPlayed(item) || !notDislikedItem(item)) return;
           if (item.CommunityRating && item.CommunityRating < MIN_RATING) return;
           combinedScores.set(item.Id, {
@@ -345,7 +364,7 @@ async function buildTopPicksRow(history, exclude) {
     const fKey = franchiseKey(item);
     if (fKey && seenFranchise.has(fKey)) continue;
     if (fKey) seenFranchise.add(fKey);
-    markSeen(exclude, item);
+    markSeen(seen, item);
     chosen.push(item);
   }
 
@@ -356,9 +375,39 @@ async function buildTopPicksRow(history, exclude) {
   };
 }
 
-const RECOMMENDATION_SLOTS = { genres: 0, seasonal: 10, completed: 20, nextUp: 40 };
+export async function loadTopPicksRow(exclude, prefetchedHistory) {
+  if (!topPicksBackendCache) {
+    topPicksBackendCache = getTopPicksRecommendations(ROW_SIZE, { rank: 4 }).catch(function () {
+      return [];
+    });
+  }
 
-export async function streamRecommendationRows(exclude, onRow) {
+  const backendItems = await topPicksBackendCache;
+  const seen = exclude || {};
+  const fastChosen = selectBackendTopPicks(backendItems, seen, ROW_SIZE);
+  if (fastChosen.length >= MIN_BACKEND_TOP_PICKS) {
+    fastChosen.forEach(function (item) {
+      markSeen(seen, item);
+    });
+    return {
+      title: t('home_top_picks'),
+      items: fastChosen,
+    };
+  }
+
+  const history = Array.isArray(prefetchedHistory)
+    ? prefetchedHistory
+    : await getRecentlyCompleted(HISTORY_SAMPLE_LIMIT).catch(function () {
+        return [];
+      });
+  return buildFallbackTopPicksRow(history, backendItems, seen);
+}
+
+export function loadSeasonalRecommendationRow(exclude) {
+  return getSeasonalRecommendationRow(exclude);
+}
+
+export async function streamSeedRecommendationRows(exclude, onRow) {
   const [history, nextUp] = await Promise.all([
     getRecentlyCompleted(HISTORY_SAMPLE_LIMIT).catch(function () {
       return [];
@@ -373,12 +422,6 @@ export async function streamRecommendationRows(exclude, onRow) {
   function emit(spec, slot) {
     if (spec && spec.items && spec.items.length) onRow(spec, slot);
   }
-
-  // Build "Top Picks for You" FIRST before individual seed rows claim items in exclude.
-  const topPicksRow = await buildTopPicksRow(history, exclude).catch(function () {
-    return null;
-  });
-  emit(topPicksRow, RECOMMENDATION_SLOTS.genres);
 
   const jobs = [];
   completedSeeds.forEach(function (seed, i) {
@@ -395,12 +438,26 @@ export async function streamRecommendationRows(exclude, onRow) {
       }),
     );
   });
-  jobs.push(
-    getSeasonalRecommendationRow(exclude)
+  await Promise.all(jobs);
+}
+
+export async function streamRecommendationRows(exclude, onRow) {
+  function emit(spec, slot) {
+    if (spec && spec.items && spec.items.length) onRow(spec, slot);
+  }
+
+  // Build "Top Picks for You" FIRST before individual seed rows claim items in exclude.
+  const topPicksRow = await loadTopPicksRow(exclude).catch(function () {
+    return null;
+  });
+  emit(topPicksRow, RECOMMENDATION_SLOTS.genres);
+
+  await Promise.all([
+    loadSeasonalRecommendationRow(exclude)
       .then(function (row) {
         emit(row, RECOMMENDATION_SLOTS.seasonal);
       })
       .catch(function () {}),
-  );
-  await Promise.all(jobs);
+    streamSeedRecommendationRows(exclude, onRow),
+  ]);
 }

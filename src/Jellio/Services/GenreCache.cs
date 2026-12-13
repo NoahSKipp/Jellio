@@ -49,7 +49,8 @@ public class GenreCache(
     private static readonly TimeSpan CountsTtl = TimeSpan.FromHours(6);
     private static readonly TimeSpan CountsRefreshAfter = TimeSpan.FromHours(1);
     private static readonly TimeSpan RowTtl = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan VirtualTtl = TimeSpan.FromHours(1);
+    private static readonly TimeSpan VirtualRefreshAfter = TimeSpan.FromHours(1);
+    private static readonly TimeSpan VirtualTtl = TimeSpan.FromHours(6);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -323,7 +324,8 @@ public class GenreCache(
             ["japanese dramas"] = ("J-Drama", "ja", 18),
         };
 
-    private static readonly ConcurrentDictionary<string, int> KeywordMap = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (int Id, string CanonicalName)> _keywordMap = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Lazy<Task<(int Id, string CanonicalName, int? TotalResults)?>>> _keywordSearching = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly Lazy<MethodInfo?> GelatoDiscoverMethod = new(() =>
         Type.GetType("Gelato.GelatoPlugin, Gelato")?.GetMethod("DiscoverAsync", BindingFlags.Public | BindingFlags.Static));
@@ -346,6 +348,8 @@ public class GenreCache(
     private readonly ConcurrentDictionary<string, Task<IReadOnlyList<GenreCount>>> _countsBuilding = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (DateTime At, IReadOnlyList<BaseItemDto> Items)> _rows = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (DateTime At, List<BaseItemDto> Items, int LastMoviePage, int LastTvPage, bool MovieExhausted, bool TvExhausted)> _virtualGenreCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Lazy<Task<(IReadOnlyList<BaseItemDto> Items, bool IsExhausted)>>> _virtualBuilding = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _virtualRefreshing = new(StringComparer.OrdinalIgnoreCase);
 
     public static Guid GenerateDeterministicId(string kind, string tmdbId)
     {
@@ -483,15 +487,28 @@ public class GenreCache(
         string? tokenOverride = null,
         CancellationToken cancellationToken = default)
     {
-        var localDtos = GetLocalItems(user, genre, types, parentId);
         if (!enableVirtual)
         {
-            var pagedLocal = localDtos.Skip(startIndex).Take(limit).ToList();
-            return (pagedLocal, localDtos.Count);
+            var localOnly = GetLocalItems(user, genre, types, parentId);
+            var pagedLocal = localOnly.Skip(startIndex).Take(limit).ToList();
+            return (pagedLocal, localOnly.Count);
         }
 
         var targetCount = startIndex + limit;
-        var virtualDtos = await GetVirtualItemsAsync(genre, types, targetCount, tokenOverride, cancellationToken).ConfigureAwait(false);
+        var virtualTask = GetVirtualItemsCoreAsync(genre, types, targetCount, tokenOverride, cancellationToken);
+
+        IReadOnlyList<BaseItemDto> localDtos;
+        try
+        {
+            localDtos = GetLocalItems(user, genre, types, parentId);
+        }
+        catch
+        {
+            _ = virtualTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            throw;
+        }
+
+        var (virtualDtos, isExhausted) = await virtualTask.ConfigureAwait(false);
         if (virtualDtos.Count == 0)
         {
             var pagedLocal = localDtos.Skip(startIndex).Take(limit).ToList();
@@ -526,9 +543,6 @@ public class GenreCache(
 
         var combined = localDtos.Concat(nonDuplicateVirtual).ToList();
         var paged = combined.Skip(startIndex).Take(limit).ToList();
-
-        var cacheKey = genre + "|" + string.Join(',', types.OrderBy(t => t));
-        var isExhausted = _virtualGenreCache.TryGetValue(cacheKey, out var cacheHit) && cacheHit.MovieExhausted && cacheHit.TvExhausted;
         var totalCount = isExhausted ? combined.Count : Math.Max(combined.Count, combined.Count + 100);
 
         return (paged, totalCount);
@@ -596,69 +610,90 @@ public class GenreCache(
         }
 
         // 3. Query TMDB API /search/keyword
-        if (httpClientFactory == null)
+        var kw = await SearchTmdbKeywordAsync(trimmed, null, ct).ConfigureAwait(false);
+        if (!kw.HasValue)
         {
             return new GenreSearchResult { Found = false };
         }
 
+        return new GenreSearchResult
+        {
+            Found = true,
+            Name = kw.Value.CanonicalName,
+            Category = "keyword",
+            IsStandard = false,
+            KeywordId = kw.Value.Id,
+            MatchCount = kw.Value.TotalResults,
+        };
+    }
+
+    private async Task<(int Id, string CanonicalName, int? TotalResults)?> SearchTmdbKeywordAsync(
+        string trimmed,
+        string? tokenOverride,
+        CancellationToken ct)
+    {
+        if (_keywordMap.TryGetValue(trimmed, out var cachedKw))
+        {
+            return (cachedKw.Id, cachedKw.CanonicalName, null);
+        }
+
+        if (httpClientFactory == null)
+        {
+            return null;
+        }
+
+        var lazyTask = _keywordSearching.GetOrAdd(
+            trimmed,
+            key => new Lazy<Task<(int Id, string CanonicalName, int? TotalResults)?>>(
+                () => FetchTmdbKeywordAsync(key, tokenOverride),
+                LazyThreadSafetyMode.ExecutionAndPublication));
+        return await lazyTask.Value.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task<(int Id, string CanonicalName, int? TotalResults)?> FetchTmdbKeywordAsync(
+        string key,
+        string? tokenOverride)
+    {
         try
         {
-            var token = JellioPlugin.Instance?.Configuration.TmdbAccessToken;
-            var useDefaultKey = string.IsNullOrWhiteSpace(token);
-            var activeToken = useDefaultKey ? DefaultTmdbApiKey : token!.Trim();
-
-            var client = httpClientFactory.CreateClient("tmdb");
-            client.BaseAddress = new Uri("https://api.themoviedb.org/3/");
-            if (!useDefaultKey && (activeToken.Length > 40 || activeToken.StartsWith("ey", StringComparison.OrdinalIgnoreCase)))
-            {
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", activeToken);
-            }
-            client.Timeout = TimeSpan.FromSeconds(8);
-
-            var queryKey = (useDefaultKey || activeToken.Length <= 40)
-                ? $"&api_key={Uri.EscapeDataString(activeToken)}"
-                : string.Empty;
-
-            var path = $"search/keyword?query={Uri.EscapeDataString(trimmed)}{queryKey}";
-            using var response = await client.GetAsync(path, ct).ConfigureAwait(false);
+            using var client = CreateTmdbClient(httpClientFactory!, tokenOverride, out var queryKey);
+            var path = $"search/keyword?query={Uri.EscapeDataString(key)}{queryKey}";
+            using var response = await client.GetAsync(path, CancellationToken.None).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                return new GenreSearchResult { Found = false };
+                return null;
             }
 
-            var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            var payload = await JsonSerializer.DeserializeAsync<TmdbKeywordSearchResponse>(stream, JsonOptions, ct).ConfigureAwait(false);
+            var stream = await response.Content.ReadAsStreamAsync(CancellationToken.None).ConfigureAwait(false);
+            var payload = await JsonSerializer.DeserializeAsync<TmdbKeywordSearchResponse>(stream, JsonOptions, CancellationToken.None).ConfigureAwait(false);
             if (payload?.Results == null || payload.Results.Count == 0)
             {
-                return new GenreSearchResult { Found = false };
+                return null;
             }
 
-            var exactMatch = payload.Results.FirstOrDefault(r => string.Equals(r.Name?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase));
+            var exactMatch = payload.Results.FirstOrDefault(r => string.Equals(r.Name?.Trim(), key, StringComparison.OrdinalIgnoreCase));
             var match = exactMatch ?? payload.Results.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.Name));
             if (match == null || string.IsNullOrWhiteSpace(match.Name))
             {
-                return new GenreSearchResult { Found = false };
+                return null;
             }
 
             var cleanName = CultureInfo.CurrentCulture.TextInfo.ToTitleCase(match.Name.Trim().ToLowerInvariant());
-            KeywordMap[cleanName] = match.Id;
-            KeywordMap[match.Name.Trim()] = match.Id;
-            KeywordMap[trimmed] = match.Id;
+            var cachedEntry = (match.Id, cleanName);
+            _keywordMap[cleanName] = cachedEntry;
+            _keywordMap[match.Name.Trim()] = cachedEntry;
+            _keywordMap[key] = cachedEntry;
 
-            return new GenreSearchResult
-            {
-                Found = true,
-                Name = cleanName,
-                Category = "keyword",
-                IsStandard = false,
-                KeywordId = match.Id,
-                MatchCount = payload.TotalResults > 0 ? payload.TotalResults : null,
-            };
+            return (match.Id, cleanName, payload.TotalResults > 0 ? payload.TotalResults : null);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
-            logger.LogWarning(ex, "Jellio: TMDB keyword search failed for {Query}", trimmed);
-            return new GenreSearchResult { Found = false };
+            logger.LogWarning(ex, "Jellio: TMDB keyword search failed for {Query}", key);
+            return null;
+        }
+        finally
+        {
+            _keywordSearching.TryRemove(key, out _);
         }
     }
 
@@ -726,6 +761,7 @@ public class GenreCache(
 
     private async Task<(int? MovieGenreId, int? TvGenreId, string? OriginalLanguage, int? KeywordId, string CanonicalName, bool IsStandard)> ResolveGenreSpecAsync(
         string genre,
+        string? tokenOverride,
         CancellationToken cancellationToken)
     {
         var trimmed = genre.Trim();
@@ -761,9 +797,9 @@ public class GenreCache(
         }
 
         // 3. Keyword map
-        if (KeywordMap.TryGetValue(trimmed, out var kwId))
+        if (_keywordMap.TryGetValue(trimmed, out var kw))
         {
-            return (null, null, null, kwId, CultureInfo.CurrentCulture.TextInfo.ToTitleCase(trimmed.ToLowerInvariant()), false);
+            return (null, null, null, kw.Id, kw.CanonicalName, false);
         }
 
         // Check if prefixed with keyword:
@@ -777,24 +813,11 @@ public class GenreCache(
             }
         }
 
-        // Try searching TMDB keyword
-        var searchResult = await SearchGenreOrCategoryAsync(trimmed, cancellationToken).ConfigureAwait(false);
-        if (searchResult.Found)
+        // Try searching TMDB keyword directly (do not let local library genres shadow TMDB keyword discovery)
+        var keywordMatch = await SearchTmdbKeywordAsync(trimmed, tokenOverride, cancellationToken).ConfigureAwait(false);
+        if (keywordMatch.HasValue)
         {
-            if (searchResult.KeywordId.HasValue)
-            {
-                return (null, null, null, searchResult.KeywordId.Value, searchResult.Name ?? trimmed, false);
-            }
-
-            if (searchResult.OriginalLanguage != null)
-            {
-                return (searchResult.TmdbGenreId, searchResult.TmdbGenreId, searchResult.OriginalLanguage, null, searchResult.Name ?? trimmed, false);
-            }
-
-            if (searchResult.TmdbGenreId.HasValue)
-            {
-                return (searchResult.TmdbGenreId, searchResult.TmdbGenreId, null, null, searchResult.Name ?? trimmed, searchResult.IsStandard);
-            }
+            return (null, null, null, keywordMatch.Value.Id, keywordMatch.Value.CanonicalName, false);
         }
 
         return (null, null, null, null, trimmed, false);
@@ -807,35 +830,163 @@ public class GenreCache(
         string? tokenOverride = null,
         CancellationToken cancellationToken = default)
     {
+        var (items, _) = await GetVirtualItemsCoreAsync(genre, types, targetCount, tokenOverride, cancellationToken).ConfigureAwait(false);
+        return items;
+    }
+
+    private async Task<(IReadOnlyList<BaseItemDto> Items, bool IsExhausted)> GetVirtualItemsCoreAsync(
+        string genre,
+        BaseItemKind[] types,
+        int targetCount,
+        string? tokenOverride,
+        CancellationToken cancellationToken)
+    {
         if (httpClientFactory == null)
         {
-            return Array.Empty<BaseItemDto>();
+            return (Array.Empty<BaseItemDto>(), true);
         }
 
-        var token = !string.IsNullOrWhiteSpace(tokenOverride)
-            ? tokenOverride
-            : JellioPlugin.Instance?.Configuration.TmdbAccessToken;
-
-        var useDefaultKey = string.IsNullOrWhiteSpace(token);
-        var activeToken = useDefaultKey ? DefaultTmdbApiKey : token!.Trim();
-
         var (movieGenreId, tvGenreId, originalLanguage, keywordId, canonicalName, isStandard) =
-            await ResolveGenreSpecAsync(genre, cancellationToken).ConfigureAwait(false);
+            await ResolveGenreSpecAsync(genre, tokenOverride, cancellationToken).ConfigureAwait(false);
+
+        if (!movieGenreId.HasValue && !tvGenreId.HasValue && !keywordId.HasValue)
+        {
+            return (Array.Empty<BaseItemDto>(), true);
+        }
 
         var cacheKey = canonicalName + "|" + string.Join(',', types.OrderBy(t => t));
+
+        if (_virtualGenreCache.TryGetValue(cacheKey, out var hit))
+        {
+            var age = DateTime.UtcNow - hit.At;
+            var hitExhausted = hit.MovieExhausted && hit.TvExhausted;
+            if (age < VirtualTtl && (hit.Items.Count >= targetCount || hitExhausted))
+            {
+                if (age >= VirtualRefreshAfter && _virtualRefreshing.TryAdd(cacheKey, 0))
+                {
+                    var refreshTarget = Math.Max(targetCount, hit.Items.Count);
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await FetchAndStoreVirtualItemsAsync(
+                                cacheKey,
+                                genre,
+                                types,
+                                movieGenreId,
+                                tvGenreId,
+                                originalLanguage,
+                                keywordId,
+                                canonicalName,
+                                isStandard,
+                                refreshTarget,
+                                tokenOverride,
+                                forceFresh: true).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogDebug(ex, "Jellio: background virtual genre refresh failed for {Genre}", genre);
+                        }
+                        finally
+                        {
+                            _virtualRefreshing.TryRemove(cacheKey, out _);
+                        }
+                    });
+                }
+
+                return (hit.Items, hitExhausted);
+            }
+        }
+
+        var buildKey = $"{cacheKey}|{targetCount}";
+        var lazyBuild = _virtualBuilding.GetOrAdd(
+            buildKey,
+            _ => new Lazy<Task<(IReadOnlyList<BaseItemDto> Items, bool IsExhausted)>>(
+                () => BuildVirtualItemsAsync(
+                    buildKey,
+                    cacheKey,
+                    genre,
+                    types,
+                    movieGenreId,
+                    tvGenreId,
+                    originalLanguage,
+                    keywordId,
+                    canonicalName,
+                    isStandard,
+                    targetCount,
+                    tokenOverride),
+                LazyThreadSafetyMode.ExecutionAndPublication));
+
+        return await lazyBuild.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<(IReadOnlyList<BaseItemDto> Items, bool IsExhausted)> BuildVirtualItemsAsync(
+        string buildKey,
+        string cacheKey,
+        string genre,
+        BaseItemKind[] types,
+        int? movieGenreId,
+        int? tvGenreId,
+        string? originalLanguage,
+        int? keywordId,
+        string canonicalName,
+        bool isStandard,
+        int targetCount,
+        string? tokenOverride)
+    {
+        try
+        {
+            if (_virtualGenreCache.TryGetValue(cacheKey, out var current))
+            {
+                var currentExhausted = current.MovieExhausted && current.TvExhausted;
+                if (DateTime.UtcNow - current.At < VirtualTtl && (current.Items.Count >= targetCount || currentExhausted))
+                {
+                    return (current.Items, currentExhausted);
+                }
+            }
+
+            return await FetchAndStoreVirtualItemsAsync(
+                cacheKey,
+                genre,
+                types,
+                movieGenreId,
+                tvGenreId,
+                originalLanguage,
+                keywordId,
+                canonicalName,
+                isStandard,
+                targetCount,
+                tokenOverride,
+                forceFresh: false).ConfigureAwait(false);
+        }
+        finally
+        {
+            _virtualBuilding.TryRemove(buildKey, out _);
+        }
+    }
+
+    private async Task<(IReadOnlyList<BaseItemDto> Items, bool IsExhausted)> FetchAndStoreVirtualItemsAsync(
+        string cacheKey,
+        string genre,
+        BaseItemKind[] types,
+        int? movieGenreId,
+        int? tvGenreId,
+        string? originalLanguage,
+        int? keywordId,
+        string canonicalName,
+        bool isStandard,
+        int targetCount,
+        string? tokenOverride,
+        bool forceFresh)
+    {
         List<BaseItemDto> virtualItems;
         int lastMoviePage = 0;
         int lastTvPage = 0;
         bool movieExhausted = !types.Contains(BaseItemKind.Movie) || (!movieGenreId.HasValue && !keywordId.HasValue);
         bool tvExhausted = !types.Contains(BaseItemKind.Series) || (!tvGenreId.HasValue && !keywordId.HasValue);
 
-        if (_virtualGenreCache.TryGetValue(cacheKey, out var hit) && DateTime.UtcNow - hit.At < VirtualTtl)
+        if (!forceFresh && _virtualGenreCache.TryGetValue(cacheKey, out var hit) && DateTime.UtcNow - hit.At < VirtualTtl)
         {
-            if (hit.Items.Count >= targetCount || (hit.MovieExhausted && hit.TvExhausted))
-            {
-                return hit.Items;
-            }
-
             virtualItems = new List<BaseItemDto>(hit.Items);
             lastMoviePage = hit.LastMoviePage;
             lastTvPage = hit.LastTvPage;
@@ -864,8 +1015,8 @@ public class GenreCache(
                     while (virtualItems.Count < targetCount && !movieExhausted && nextPage <= 25)
                     {
                         object?[] args = paramCount == 4
-                            ? [canonicalName, nextPage, null, cancellationToken]
-                            : [canonicalName, typesParam, nextPage, null, cancellationToken];
+                            ? [canonicalName, nextPage, null, CancellationToken.None]
+                            : [canonicalName, typesParam, nextPage, null, CancellationToken.None];
                         var task = (Task<List<BaseItemDto>>)discoverMethod.Invoke(null, args)!;
                         var gelatoItems = await task.ConfigureAwait(false);
                         if (gelatoItems == null || gelatoItems.Count == 0)
@@ -889,7 +1040,7 @@ public class GenreCache(
                     if (virtualItems.Count > 0 || lastMoviePage > 0)
                     {
                         _virtualGenreCache[cacheKey] = (DateTime.UtcNow, virtualItems, lastMoviePage, lastTvPage, movieExhausted, tvExhausted);
-                        return virtualItems;
+                        return (virtualItems, movieExhausted && tvExhausted);
                     }
 
                     movieExhausted = !types.Contains(BaseItemKind.Movie) || !movieGenreId.HasValue;
@@ -902,28 +1053,19 @@ public class GenreCache(
             }
         }
 
-        static async Task<(string MediaType, int Page, IReadOnlyList<BaseItemDto> Items, int TotalPages)> FetchPageAsync(
-            Func<Task<(IReadOnlyList<BaseItemDto> Items, int TotalPages)>> fetcher,
+        static async Task<(string MediaType, int Page, IReadOnlyList<BaseItemDto> Items, int TotalPages, bool Succeeded)> FetchPageAsync(
+            Func<Task<(IReadOnlyList<BaseItemDto> Items, int TotalPages, bool Succeeded)>> fetcher,
             string mediaType,
             int page)
         {
             var res = await fetcher().ConfigureAwait(false);
-            return (mediaType, page, res.Items, res.TotalPages);
+            return (mediaType, page, res.Items, res.TotalPages, res.Succeeded);
         }
 
+        var failed = false;
         try
         {
-            var client = httpClientFactory.CreateClient("tmdb");
-            client.BaseAddress = new Uri("https://api.themoviedb.org/3/");
-            if (!useDefaultKey && (activeToken.Length > 40 || activeToken.StartsWith("ey", StringComparison.OrdinalIgnoreCase)))
-            {
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", activeToken);
-            }
-            client.Timeout = TimeSpan.FromSeconds(8);
-
-            var queryKey = (useDefaultKey || activeToken.Length <= 40)
-                ? $"&api_key={Uri.EscapeDataString(activeToken)}"
-                : string.Empty;
+            using var client = CreateTmdbClient(httpClientFactory!, tokenOverride, out var queryKey);
 
             var seenTmdb = new HashSet<string>(virtualItems
                 .Where(it => it.ProviderIds != null && it.ProviderIds.ContainsKey("Tmdb"))
@@ -934,13 +1076,13 @@ public class GenreCache(
             while (virtualItems.Count < targetCount && (!movieExhausted || !tvExhausted) && iterations < 5)
             {
                 iterations++;
-                var tasks = new List<Task<(string MediaType, int Page, IReadOnlyList<BaseItemDto> Items, int TotalPages)>>();
+                var tasks = new List<Task<(string MediaType, int Page, IReadOnlyList<BaseItemDto> Items, int TotalPages, bool Succeeded)>>();
 
                 if (!movieExhausted && (movieGenreId.HasValue || keywordId.HasValue))
                 {
                     var nextMoviePage = lastMoviePage + 1;
                     tasks.Add(FetchPageAsync(
-                        () => FetchTmdbDiscoverAsync(client, "movie", movieGenreId, keywordId, originalLanguage, canonicalName, nextMoviePage, queryKey, cancellationToken),
+                        () => FetchTmdbDiscoverAsync(client, "movie", movieGenreId, keywordId, originalLanguage, canonicalName, nextMoviePage, queryKey, CancellationToken.None),
                         "movie",
                         nextMoviePage));
                 }
@@ -949,7 +1091,7 @@ public class GenreCache(
                 {
                     var nextTvPage = lastTvPage + 1;
                     tasks.Add(FetchPageAsync(
-                        () => FetchTmdbDiscoverAsync(client, "tv", tvGenreId, keywordId, originalLanguage, canonicalName, nextTvPage, queryKey, cancellationToken),
+                        () => FetchTmdbDiscoverAsync(client, "tv", tvGenreId, keywordId, originalLanguage, canonicalName, nextTvPage, queryKey, CancellationToken.None),
                         "tv",
                         nextTvPage));
                 }
@@ -964,6 +1106,20 @@ public class GenreCache(
 
                 foreach (var res in results)
                 {
+                    if (!res.Succeeded)
+                    {
+                        failed = true;
+                        if (res.MediaType == "movie")
+                        {
+                            movieExhausted = true;
+                        }
+                        else
+                        {
+                            tvExhausted = true;
+                        }
+                        continue;
+                    }
+
                     if (res.MediaType == "movie")
                     {
                         lastMoviePage = res.Page;
@@ -991,7 +1147,7 @@ public class GenreCache(
                     }
                 }
 
-                if (!addedAny && (movieExhausted || !types.Contains(BaseItemKind.Movie)) && (tvExhausted || !types.Contains(BaseItemKind.Series)))
+                if (failed || (!addedAny && (movieExhausted || !types.Contains(BaseItemKind.Movie)) && (tvExhausted || !types.Contains(BaseItemKind.Series))))
                 {
                     break;
                 }
@@ -999,19 +1155,24 @@ public class GenreCache(
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
+            failed = true;
             logger.LogWarning(ex, "Jellio: TMDB virtual genre discovery failed for {Genre}", genre);
         }
 
-        if (_virtualGenreCache.Count > 200)
+        if (!failed)
         {
-            _virtualGenreCache.Clear();
+            if (_virtualGenreCache.Count > 200)
+            {
+                _virtualGenreCache.Clear();
+            }
+
+            _virtualGenreCache[cacheKey] = (DateTime.UtcNow, virtualItems, lastMoviePage, lastTvPage, movieExhausted, tvExhausted);
         }
 
-        _virtualGenreCache[cacheKey] = (DateTime.UtcNow, virtualItems, lastMoviePage, lastTvPage, movieExhausted, tvExhausted);
-        return virtualItems;
+        return (virtualItems, !failed && movieExhausted && tvExhausted);
     }
 
-    private static async Task<(IReadOnlyList<BaseItemDto> Items, int TotalPages)> FetchTmdbDiscoverAsync(
+    private static async Task<(IReadOnlyList<BaseItemDto> Items, int TotalPages, bool Succeeded)> FetchTmdbDiscoverAsync(
         HttpClient client,
         string kind,
         int? genreId,
@@ -1034,14 +1195,14 @@ public class GenreCache(
         using var response = await client.GetAsync(path, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            return (Array.Empty<BaseItemDto>(), 0);
+            return (Array.Empty<BaseItemDto>(), 0, false);
         }
 
         var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         var payload = await JsonSerializer.DeserializeAsync<TmdbDiscoverResponse>(stream, JsonOptions, cancellationToken).ConfigureAwait(false);
         if (payload?.Results == null || payload.Results.Count == 0)
         {
-            return (Array.Empty<BaseItemDto>(), payload?.TotalPages ?? 0);
+            return (Array.Empty<BaseItemDto>(), payload?.TotalPages ?? 0, true);
         }
 
         var list = new List<BaseItemDto>();
@@ -1118,7 +1279,7 @@ public class GenreCache(
             });
         }
 
-        return (list, payload.TotalPages);
+        return (list, payload.TotalPages, true);
     }
 
     internal static HttpClient CreateTmdbClient(IHttpClientFactory httpClientFactory, string? tokenOverride, out string queryKeyParam)

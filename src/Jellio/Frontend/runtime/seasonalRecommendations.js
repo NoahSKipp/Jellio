@@ -4,6 +4,10 @@ import { mergeSeasonalItems } from './seasonalMerge.js';
 import { t } from './i18n.js';
 
 const ROW_SIZE = 24;
+const LIBRARY_FETCH_LIMIT = 36;
+const TMDB_FETCH_LIMIT = 30;
+const SEASONAL_ROW_OPTS = { rank: 4 };
+const SEASONAL_TMDB_OPTS = { rank: 4, timeout: 15000 };
 
 const SEASONS_SPEC = {
   halloween: {
@@ -46,8 +50,8 @@ export async function getSeasonalRecommendationRow(exclude) {
     if (!spec) return null;
 
     const settled = await Promise.allSettled([
-      getSeasonalItems(spec.genres, spec.searchTerms, 60),
-      getGenreItems(null, 'Movie,Series', spec.tmdbKeyword, 60),
+      getSeasonalItems(spec.genres, spec.searchTerms, LIBRARY_FETCH_LIMIT, SEASONAL_ROW_OPTS),
+      getGenreItems(null, 'Movie,Series', spec.tmdbKeyword, TMDB_FETCH_LIMIT, SEASONAL_TMDB_OPTS),
     ]);
     const pick = function (r) {
       return r.status === 'fulfilled' ? r.value : [];

@@ -323,7 +323,7 @@ export function searchGenreOrCategory(query) {
 
 // A genre row, from the server's few-minute cache of the same query
 // (Controllers/GenresController.cs), else asked of Jellyfin directly.
-export function getGenreItems(parentId, itemType, genre, limit) {
+export function getGenreItems(parentId, itemType, genre, limit, options) {
   const userId = getCurrentUserId();
   if (!userId) return Promise.reject(new Error('Not signed in'));
   const cachedParams = new URLSearchParams({
@@ -335,13 +335,13 @@ export function getGenreItems(parentId, itemType, genre, limit) {
   if (parentId) cachedParams.set('parentId', parentId);
   const cachedPath = '/Jellio/genres/items?' + cachedParams.toString();
   return cached(cachedPath, function () {
-    return rowJson(cachedPath, 'genres');
+    return rowJson(cachedPath, 'genres', options);
   })
     .then(function (result) {
       return collapseAudiobookTracks((result && result.Items) || []);
     })
     .catch(function () {
-      return getGenreItemsDirect(parentId, itemType, genre, limit);
+      return getGenreItemsDirect(parentId, itemType, genre, limit, options);
     });
 }
 
@@ -380,7 +380,7 @@ export function getGenreItemsPage(parentId, itemType, genre, startIndex, limit) 
     });
 }
 
-function getGenreItemsDirect(parentId, itemType, genre, limit) {
+function getGenreItemsDirect(parentId, itemType, genre, limit, options) {
   const userId = getCurrentUserId();
   if (!userId) return Promise.reject(new Error('Not signed in'));
   const params = new URLSearchParams({
@@ -395,13 +395,13 @@ function getGenreItemsDirect(parentId, itemType, genre, limit) {
   if (parentId) params.set('ParentId', parentId);
   const path = '/Users/' + userId + '/Items?' + params.toString();
   return cached(path, function () {
-    return rowJson(path, 'genres');
+    return rowJson(path, 'genres', options);
   }).then(function (result) {
     return collapseAudiobookTracks((result && result.Items) || []);
   });
 }
 
-export function getSeasonalItems(genres, searchTerms, limit) {
+export function getSeasonalItems(genres, searchTerms, limit, options) {
   const userId = getCurrentUserId();
   if (!userId) return Promise.reject(new Error('Not signed in'));
   const jobs = [];
@@ -412,14 +412,14 @@ export function getSeasonalItems(genres, searchTerms, limit) {
       IncludeItemTypes: 'Movie,Series',
       Genres: genres.join('|'),
       Limit: String(limit || 50),
-      Fields: 'Genres,ProductionYear,CommunityRating',
+      Fields: 'Genres,ProductionYear,CommunityRating,ProviderIds',
       SortBy: 'CommunityRating',
       SortOrder: 'Descending',
     });
     const path = '/Users/' + userId + '/Items?' + params.toString();
     jobs.push(
       cached(path, function () {
-        return rowJson(path, 'rows');
+        return rowJson(path, 'rows', options);
       }).then(function (result) {
         return (result && result.Items) || [];
       }).catch(function () {
@@ -435,12 +435,12 @@ export function getSeasonalItems(genres, searchTerms, limit) {
         IncludeItemTypes: 'Movie,Series',
         searchTerm: term,
         Limit: '25',
-        Fields: 'Genres,ProductionYear,CommunityRating',
+        Fields: 'Genres,ProductionYear,CommunityRating,ProviderIds',
       });
       const path = '/Users/' + userId + '/Items?' + params.toString();
       jobs.push(
         cached(path, function () {
-          return rowJson(path, 'rows');
+          return rowJson(path, 'rows', options);
         }).then(function (result) {
           return (result && result.Items) || [];
         }).catch(function () {

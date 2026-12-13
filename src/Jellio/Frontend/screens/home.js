@@ -10,7 +10,12 @@ import {
   getSelectedGenres,
   getCustomGenres,
 } from '../runtime/recommendationSettings.js';
-import { streamRecommendationRows } from '../runtime/recommend.js';
+import {
+  loadTopPicksRow,
+  loadSeasonalRecommendationRow,
+  streamSeedRecommendationRows,
+  RECOMMENDATION_SLOTS,
+} from '../runtime/recommend.js';
 import { dedupe, titleKey } from '../runtime/dedupe.js';
 import { buildCard } from '../components/card.js';
 import { buildReadingCard } from '../components/readingCard.js';
@@ -549,9 +554,12 @@ let cheapSectionsPromise = null;
 const WARMUP_COUNT = 6;
 let homeWarmupIds = [];
 
+let eagerSectionsPromise = null;
 let expensiveSectionsPromise = null;
 let cheapBuilt = [];
+let eagerBuilt = [];
 let expensiveBuilt = [];
+let eagerRecSeen = {};
 
 const EXPENSIVE_ORDER_BASE = 1000;
 
@@ -563,6 +571,9 @@ function invalidateHomeSections() {
 function invalidateAllHomeSections() {
   invalidateHomeSections();
   invalidateCommunityWatchingCache();
+  eagerSectionsPromise = null;
+  eagerBuilt = [];
+  eagerRecSeen = {};
   expensiveSectionsPromise = null;
   expensiveBuilt = [];
 }
@@ -709,16 +720,88 @@ async function buildCheapSections() {
 
 const EXPENSIVE_SLOTS = { recommendations: 0, community: 15, catalogs: 200, genres: 300 };
 
+async function buildEagerHighlightSections() {
+  const built = [];
+  eagerBuilt = built;
+  const recSeen = eagerRecSeen;
+  const animeIdsPromise = getAnimeIds();
+
+  function place(section, slot) {
+    if (!section || eagerBuilt !== built) return;
+    section.dataset.jellioHomeOrder = String(EXPENSIVE_ORDER_BASE + slot);
+    built.push(section);
+    notifySections([section]);
+  }
+
+  const topPicks = Promise.all([
+    loadTopPicksRow(recSeen).catch(function (err) {
+      console.warn('Jellio: could not load top picks row', err);
+      return null;
+    }),
+    animeIdsPromise,
+  ]).then(function (results) {
+    const spec = results[0];
+    const animeIds = results[1];
+    if (!spec || !spec.items || !spec.items.length) return;
+    const row = buildRow(spec.title, withoutAnime(spec.items, animeIds));
+    if (row) place(wrapRowForCustomization(row, 'rec:' + spec.title), EXPENSIVE_SLOTS.recommendations + RECOMMENDATION_SLOTS.genres);
+  });
+
+  const seasonal = Promise.all([
+    loadSeasonalRecommendationRow(recSeen).catch(function (err) {
+      console.warn('Jellio: could not load seasonal row', err);
+      return null;
+    }),
+    animeIdsPromise,
+  ]).then(function (results) {
+    const spec = results[0];
+    const animeIds = results[1];
+    if (!spec || !spec.items || !spec.items.length) return;
+    const row = buildRow(spec.title, withoutAnime(spec.items, animeIds));
+    if (row) place(wrapRowForCustomization(row, 'rec:' + spec.title), EXPENSIVE_SLOTS.recommendations + RECOMMENDATION_SLOTS.seasonal);
+  });
+
+  // Never awaited by the other rows: a slow community lookup can't hold them up.
+  const community = isCommunityRowEnabled()
+    ? Promise.all([getCommunityWatching(getCommunityExcludedUsers()), animeIdsPromise])
+        .then(function (results) {
+          // Not deduped against the other rows: it lands after them and would
+          // usually come out empty, and the watchers make it a different row.
+          const valid = dedupe(withoutAnime(results[0] || [], results[1]), {});
+          if (!valid.length) return;
+          const row = buildRow(t('home_community_watching'), valid);
+          if (row) place(wrapRowForCustomization(row, 'rec:What Others Are Watching'), EXPENSIVE_SLOTS.community);
+        })
+        .catch(function (err) {
+          console.warn('Jellio: could not load community watching row', err);
+        })
+    : Promise.resolve();
+
+  await Promise.all([topPicks, seasonal, community]);
+  return built;
+}
+
+function startEagerHighlightSections() {
+  if (!eagerSectionsPromise) {
+    eagerSectionsPromise = buildEagerHighlightSections().catch(function (err) {
+      console.warn('Jellio: could not build eager home sections', err);
+      eagerSectionsPromise = null;
+      return [];
+    });
+  }
+  return eagerSectionsPromise;
+}
+
 async function buildExpensiveSections() {
   const built = [];
   expensiveBuilt = built;
-  const recSeen = {};
+  const recSeen = eagerRecSeen;
   const recentRowKeys = [];
   const animeIdsPromise = getAnimeIds();
   const rowGate = createRowGate(2);
 
   function place(section, slot) {
-    if (!section) return;
+    if (!section || expensiveBuilt !== built) return;
     section.dataset.jellioHomeOrder = String(EXPENSIVE_ORDER_BASE + slot);
     built.push(section);
     notifySections([section]);
@@ -732,26 +815,11 @@ async function buildExpensiveSections() {
     }
   }
 
-  // Never awaited: a slow community lookup can't hold the other rows up.
-  if (isCommunityRowEnabled()) {
-    Promise.all([getCommunityWatching(getCommunityExcludedUsers()), animeIdsPromise])
-      .then(function (results) {
-        // Not deduped against the other rows: it lands after them and would
-        // usually come out empty, and the watchers make it a different row.
-        const valid = dedupe(withoutAnime(results[0] || [], results[1]), {});
-        if (!valid.length) return;
-        const row = buildRow(t('home_community_watching'), valid);
-        if (row) place(wrapRowForCustomization(row, 'rec:What Others Are Watching'), EXPENSIVE_SLOTS.community);
-      })
-      .catch(function (err) {
-        console.warn('Jellio: could not load community watching row', err);
-      });
-  }
-
-  // Each recommendation row goes up as soon as its own data arrives.
-  const recommendations = animeIdsPromise
-    .then(function (animeIds) {
-      return streamRecommendationRows(recSeen, function (spec, slot) {
+  // Each seed recommendation row goes up as soon as its own data arrives.
+  const renderJobs = [];
+  const recommendations = streamSeedRecommendationRows(recSeen, function (spec, slot) {
+    renderJobs.push(
+      animeIdsPromise.then(function (animeIds) {
         const fetchOpts = spec.fetchPage
           ? {
               fetchPage: function (start, size) {
@@ -763,7 +831,11 @@ async function buildExpensiveSections() {
           : null;
         const row = buildRow(spec.title, withoutAnime(spec.items, animeIds), null, fetchOpts);
         if (row) place(wrapRowForCustomization(row, 'rec:' + spec.title), EXPENSIVE_SLOTS.recommendations + slot);
-      });
+      }),
+    );
+  })
+    .then(function () {
+      return Promise.all(renderJobs);
     })
     .catch(function (err) {
       console.warn('Jellio: could not load recommendation rows', err);
@@ -836,7 +908,6 @@ async function buildExpensiveSections() {
     });
 
   await Promise.all([recommendations, catalogs, genres]);
-  // The live list: a community row that turns up later is in it too.
   return built;
 }
 
@@ -847,19 +918,16 @@ export function preloadHomeSections() {
       cheapSectionsPromise = null;
       return { sections: [], collections: null };
     });
-    // Pre-warm the community watching cache in the background so it is ready when the reader scrolls down
-    if (isCommunityRowEnabled()) {
-      getCommunityWatching(getCommunityExcludedUsers()).catch(function () {});
-    }
   }
+  startEagerHighlightSections();
   if (isHomeRowCacheEnabled()) {
     return cheapSectionsPromise.then(function (result) {
-      return result.sections.concat(expensiveBuilt);
+      return result.sections.concat(eagerBuilt, expensiveBuilt);
     });
   }
   startExpensiveSections();
-  return Promise.all([cheapSectionsPromise, expensiveSectionsPromise]).then(function (results) {
-    return results[0].sections.concat(results[1]);
+  return Promise.all([cheapSectionsPromise, eagerSectionsPromise, expensiveSectionsPromise]).then(function (results) {
+    return results[0].sections.concat(results[1], results[2]);
   });
 }
 
@@ -876,13 +944,13 @@ function startExpensiveSections() {
 
 function preloadExpensiveHomeSections() {
   return startExpensiveSections().then(function (expensive) {
-    return cheapBuilt.concat(expensive);
+    return cheapBuilt.concat(eagerBuilt, expensive);
   });
 }
 
 export function preloadHomeSectionsWithProgress(onSection) {
   const promise = preloadHomeSections();
-  cheapBuilt.concat(expensiveBuilt).forEach(onSection);
+  cheapBuilt.concat(eagerBuilt, expensiveBuilt).forEach(onSection);
   sectionListeners.push(onSection);
   return {
     promise: promise,
@@ -1011,7 +1079,7 @@ export async function renderHome(root, params) {
     if (!lazyRows || lazyRowsDone) removeSkeleton();
     const current = Array.isArray(settledSections) && settledSections.length
       ? settledSections
-      : cheapBuilt.concat(expensiveBuilt);
+      : cheapBuilt.concat(eagerBuilt, expensiveBuilt);
     current.forEach(placeSection);
     Array.from(rows.children).forEach(function (child) {
       if (child === skeleton) return;

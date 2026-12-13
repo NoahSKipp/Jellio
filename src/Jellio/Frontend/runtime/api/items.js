@@ -314,7 +314,7 @@ export async function getRecentlyCompleted(limit) {
   return merged.slice(0, limit || 20);
 }
 
-export function getTopPicksRecommendations(limit) {
+export function getTopPicksRecommendations(limit, options) {
   const userId = getCurrentUserId();
   if (!userId) return Promise.resolve([]);
   const params = new URLSearchParams({
@@ -322,7 +322,8 @@ export function getTopPicksRecommendations(limit) {
     limit: String(limit || 20),
     enableVirtual: 'true',
   });
-  return getJson('/Jellio/recommendations/top-picks?' + params.toString(), ITEM_DETAILS_TIMEOUT_MS)
+  const path = '/Jellio/recommendations/top-picks?' + params.toString();
+  return rowJson(path, 'rows', Object.assign({ timeout: ITEM_DETAILS_TIMEOUT_MS }, options))
     .then(function (result) {
       return (result && (result.Items || result.items)) || [];
     })

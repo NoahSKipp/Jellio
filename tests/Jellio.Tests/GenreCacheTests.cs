@@ -34,6 +34,12 @@ public class GenreCacheTests
             Task.FromResult(send(request));
     }
 
+    private class AsyncTestHttpMessageHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            send(request, cancellationToken);
+    }
+
     public class CustomDtoProxy : DispatchProxy
     {
         public Func<IReadOnlyList<MediaBrowser.Controller.Entities.BaseItem>, IReadOnlyList<BaseItemDto>>? Converter { get; set; }
@@ -635,5 +641,308 @@ public class GenreCacheTests
         Assert.Equal("ko", payload.OriginalLanguage);
         Assert.Equal(18, payload.TmdbGenreId);
         Assert.False(payload.IsStandard);
+    }
+
+    [Fact]
+    public async Task GetRowAsync_LocalGenreDoesNotShadowTmdbKeywordDiscovery()
+    {
+        var libProxy = DispatchProxy.Create<ILibraryManager, CustomLibraryProxy>();
+        var libTracker = (CustomLibraryProxy)(object)libProxy;
+        libTracker.Items.Add(new Movie
+        {
+            Id = Guid.NewGuid(),
+            Name = "Elf Local",
+            ProductionYear = 2003,
+            Genres = ["Christmas"],
+        });
+
+        var dtoProxy = DispatchProxy.Create<IDtoService, CustomDtoProxy>();
+        var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<GenreCache>.Instance;
+
+        const string keywordJson = """
+            {
+              "page": 1,
+              "total_pages": 1,
+              "total_results": 1,
+              "results": [{ "id": 207317, "name": "christmas" }]
+            }
+            """;
+
+        const string discoverMovieJson = """
+            {
+              "page": 1,
+              "total_pages": 3,
+              "results": [
+                {
+                  "id": 701,
+                  "title": "The Holiday Virtual",
+                  "release_date": "2006-12-08",
+                  "vote_average": 7.1
+                }
+              ]
+            }
+            """;
+
+        const string discoverTvJson = """
+            {
+              "page": 1,
+              "total_pages": 2,
+              "results": [
+                {
+                  "id": 702,
+                  "name": "Dash & Lily Virtual",
+                  "first_air_date": "2020-11-10",
+                  "vote_average": 7.5
+                }
+              ]
+            }
+            """;
+
+        var requestedUrls = new List<string>();
+        var handler = new TestHttpMessageHandler(req =>
+        {
+            var url = req.RequestUri?.ToString() ?? string.Empty;
+            requestedUrls.Add(url);
+            if (url.Contains("search/keyword"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(keywordJson, Encoding.UTF8, "application/json"),
+                };
+            }
+
+            var json = url.Contains("discover/tv") ? discoverTvJson : discoverMovieJson;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            };
+        });
+
+        var factory = new TestHttpClientFactory(handler);
+        var cache = new GenreCache(libProxy, dtoProxy, logger, factory);
+        var user = new Jellyfin.Database.Implementations.Entities.User("testUser", "Default", "Default");
+
+        // Warm _counts so "Christmas" is registered as a local library genre
+        var counts = await cache.GetCountsAsync(user, [BaseItemKind.Movie], Guid.Empty);
+        Assert.Contains(counts, c => c.Name == "Christmas");
+
+        var (items, _) = await cache.GetRowAsync(
+            user,
+            "Christmas",
+            [BaseItemKind.Movie, BaseItemKind.Series],
+            Guid.Empty,
+            0,
+            30,
+            enableVirtual: true,
+            tokenOverride: "mock_token");
+
+        Assert.Contains(requestedUrls, u => u.Contains("search/keyword"));
+        Assert.Contains(requestedUrls, u => u.Contains("discover/movie") && u.Contains("with_keywords=207317"));
+        Assert.Contains(requestedUrls, u => u.Contains("discover/tv") && u.Contains("with_keywords=207317"));
+        Assert.Contains(items, i => i.Name == "Elf Local");
+        Assert.Contains(items, i => i.Name == "The Holiday Virtual");
+        Assert.Contains(items, i => i.Name == "Dash & Lily Virtual");
+    }
+
+    [Fact]
+    public async Task GetRowAsync_Limit30AcrossMovieAndSeries_CompletesInSingleTmdbWave()
+    {
+        var libProxy = DispatchProxy.Create<ILibraryManager, CustomLibraryProxy>();
+        var dtoProxy = DispatchProxy.Create<IDtoService, CustomDtoProxy>();
+        var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<GenreCache>.Instance;
+
+        const string keywordJson = """
+            {
+              "page": 1,
+              "total_pages": 1,
+              "total_results": 1,
+              "results": [{ "id": 207317, "name": "christmas" }]
+            }
+            """;
+
+        var movieItems = string.Join(",", Enumerable.Range(1, 20).Select(i => $$"""
+            { "id": {{1000 + i}}, "title": "Holiday Movie {{i}}", "release_date": "2020-12-01", "vote_average": 7.5 }
+            """));
+        var tvItems = string.Join(",", Enumerable.Range(1, 20).Select(i => $$"""
+            { "id": {{2000 + i}}, "name": "Holiday Series {{i}}", "first_air_date": "2020-12-01", "vote_average": 7.8 }
+            """));
+
+        var discoverMovieJson = $$"""{ "page": 1, "total_pages": 5, "results": [{{movieItems}}] }""";
+        var discoverTvJson = $$"""{ "page": 1, "total_pages": 5, "results": [{{tvItems}}] }""";
+
+        var requestedUrls = new List<string>();
+        var handler = new TestHttpMessageHandler(req =>
+        {
+            var url = req.RequestUri?.ToString() ?? string.Empty;
+            requestedUrls.Add(url);
+            if (url.Contains("search/keyword"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(keywordJson, Encoding.UTF8, "application/json"),
+                };
+            }
+
+            var json = url.Contains("discover/tv") ? discoverTvJson : discoverMovieJson;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            };
+        });
+
+        var factory = new TestHttpClientFactory(handler);
+        var cache = new GenreCache(libProxy, dtoProxy, logger, factory);
+        var user = new Jellyfin.Database.Implementations.Entities.User("testUser", "Default", "Default");
+
+        var (items, totalCount) = await cache.GetRowAsync(
+            user,
+            "Christmas",
+            [BaseItemKind.Movie, BaseItemKind.Series],
+            Guid.Empty,
+            0,
+            30,
+            enableVirtual: true,
+            tokenOverride: "mock_token");
+
+        Assert.Equal(30, items.Count);
+        Assert.True(totalCount > 30);
+        Assert.Single(requestedUrls, u => u.Contains("discover/movie"));
+        Assert.Single(requestedUrls, u => u.Contains("discover/tv"));
+        Assert.DoesNotContain(requestedUrls, u => u.Contains("page=2"));
+    }
+
+    [Fact]
+    public async Task GetVirtualItemsAsync_ConcurrentColdCalls_CoalesceKeywordAndDiscoverRequests()
+    {
+        var libProxy = DispatchProxy.Create<ILibraryManager, CustomLibraryProxy>();
+        var dtoProxy = DispatchProxy.Create<IDtoService, CustomDtoProxy>();
+        var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<GenreCache>.Instance;
+
+        const string keywordJson = """
+            {
+              "page": 1,
+              "total_pages": 1,
+              "total_results": 1,
+              "results": [{ "id": 207317, "name": "christmas" }]
+            }
+            """;
+
+        const string discoverMovieJson = """
+            {
+              "page": 1,
+              "total_pages": 1,
+              "results": [
+                {
+                  "id": 801,
+                  "title": "Klaus",
+                  "release_date": "2019-11-15",
+                  "vote_average": 8.3
+                }
+              ]
+            }
+            """;
+
+        int keywordCalls = 0;
+        int discoverCalls = 0;
+        var handler = new AsyncTestHttpMessageHandler(async (req, ct) =>
+        {
+            var url = req.RequestUri?.ToString() ?? string.Empty;
+            await Task.Delay(50, ct);
+            if (url.Contains("search/keyword"))
+            {
+                Interlocked.Increment(ref keywordCalls);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(keywordJson, Encoding.UTF8, "application/json"),
+                };
+            }
+
+            Interlocked.Increment(ref discoverCalls);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(discoverMovieJson, Encoding.UTF8, "application/json"),
+            };
+        });
+
+        var factory = new TestHttpClientFactory(handler);
+        var cache = new GenreCache(libProxy, dtoProxy, logger, factory);
+
+        var results = await Task.WhenAll(
+            cache.GetVirtualItemsAsync("Christmas", [BaseItemKind.Movie], 20),
+            cache.GetVirtualItemsAsync("Christmas", [BaseItemKind.Movie], 20));
+
+        Assert.Equal(1, keywordCalls);
+        Assert.Equal(1, discoverCalls);
+        Assert.Single(results[0]);
+        Assert.Single(results[1]);
+        Assert.Equal("Klaus", results[0][0].Name);
+        Assert.Equal("Klaus", results[1][0].Name);
+    }
+
+    [Fact]
+    public async Task GetVirtualItemsAsync_TransientHttpErrorDoesNotCacheEmptyResult()
+    {
+        var libProxy = DispatchProxy.Create<ILibraryManager, CustomLibraryProxy>();
+        var dtoProxy = DispatchProxy.Create<IDtoService, CustomDtoProxy>();
+        var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<GenreCache>.Instance;
+
+        const string keywordJson = """
+            {
+              "page": 1,
+              "total_pages": 1,
+              "total_results": 1,
+              "results": [{ "id": 207317, "name": "christmas" }]
+            }
+            """;
+
+        const string discoverMovieJson = """
+            {
+              "page": 1,
+              "total_pages": 1,
+              "results": [
+                {
+                  "id": 901,
+                  "title": "Home Alone",
+                  "release_date": "1990-11-16",
+                  "vote_average": 7.4
+                }
+              ]
+            }
+            """;
+
+        int discoverAttempts = 0;
+        var handler = new TestHttpMessageHandler(req =>
+        {
+            var url = req.RequestUri?.ToString() ?? string.Empty;
+            if (url.Contains("search/keyword"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(keywordJson, Encoding.UTF8, "application/json"),
+                };
+            }
+
+            discoverAttempts++;
+            if (discoverAttempts == 1)
+            {
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(discoverMovieJson, Encoding.UTF8, "application/json"),
+            };
+        });
+
+        var factory = new TestHttpClientFactory(handler);
+        var cache = new GenreCache(libProxy, dtoProxy, logger, factory);
+
+        var first = await cache.GetVirtualItemsAsync("Christmas", [BaseItemKind.Movie], 20);
+        Assert.Empty(first);
+
+        var second = await cache.GetVirtualItemsAsync("Christmas", [BaseItemKind.Movie], 20);
+        Assert.Equal(2, discoverAttempts);
+        Assert.Single(second);
+        Assert.Equal("Home Alone", second[0].Name);
     }
 }
