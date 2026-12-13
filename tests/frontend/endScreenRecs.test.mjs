@@ -10,6 +10,7 @@ import {
   pickRecommendations,
   similarRowItems,
   tmdbSeed,
+  suggestionSeed,
   similarSourceId,
 } from '../../src/Jellio/Frontend/runtime/endScreenRecs.js';
 
@@ -108,6 +109,26 @@ test('seed uses the item tmdb id for movies and the series for episodes', () => 
   assert.equal(tmdbSeed({ Type: 'Movie', Id: 'x' }), null);
   assert.equal(needsSeriesLookup(ep), true);
   assert.equal(needsSeriesLookup(movie), false);
+});
+
+test('suggestionSeed falls back to imdb id or title when tmdb id is missing and strips tmdb prefix', () => {
+  assert.deepEqual(
+    suggestionSeed({ Type: 'Movie', Id: 'm', Name: 'Whalefall', ProviderIds: { Tmdb: 'tmdb:1255833', Imdb: 'tt26470109' } }),
+    { tmdbId: '1255833', imdbId: 'tt26470109', mediaType: 'movie', query: 'Whalefall' },
+  );
+  assert.deepEqual(
+    suggestionSeed({ Type: 'Movie', Id: 'm', Name: 'Whalefall', ProviderIds: { Imdb: 'tt26470109' } }),
+    { tmdbId: null, imdbId: 'tt26470109', mediaType: 'movie', query: 'Whalefall' },
+  );
+  assert.deepEqual(
+    suggestionSeed({ Type: 'Movie', Id: 'm', Name: 'Whalefall' }),
+    { tmdbId: null, imdbId: null, mediaType: 'movie', query: 'Whalefall' },
+  );
+  assert.deepEqual(
+    suggestionSeed({ Type: 'Episode', Id: 'e', SeriesId: 's', SeriesName: 'Severance' }, null),
+    { tmdbId: null, imdbId: null, mediaType: 'tv', query: 'Severance' },
+  );
+  assert.equal(suggestionSeed({ Type: 'Movie', Id: 'x' }), null);
 });
 
 test('reads only the similar row, keeping its order', () => {

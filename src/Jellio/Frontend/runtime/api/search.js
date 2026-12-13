@@ -79,13 +79,16 @@ export function getSearchSuggestions(query, options) {
     enableVirtual: opts.enableVirtual === false ? 'false' : 'true',
   });
   if (opts.tmdbId) params.set('tmdbId', String(opts.tmdbId));
+  if (opts.imdbId) params.set('imdbId', String(opts.imdbId));
   if (opts.mediaType) params.set('mediaType', String(opts.mediaType));
+  if (opts.excludePlayed) params.set('excludePlayed', 'true');
+  if (opts.excludeSelf) params.set('excludeSelf', 'true');
   const userId = getCurrentUserId();
   if (userId) params.set('userId', userId);
   if (Array.isArray(opts.excludeIds) && opts.excludeIds.length) {
     params.set('excludeIds', opts.excludeIds.join(','));
   }
-  return getJson('/Jellio/search/suggestions?' + params.toString()).then(function (result) {
+  return getJson('/Jellio/search/suggestions?' + params.toString(), SEARCH_TIMEOUT_MS).then(function (result) {
     return result || { MatchedTitle: null, Rows: [] };
   });
 }

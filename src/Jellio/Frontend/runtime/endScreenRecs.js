@@ -15,7 +15,18 @@ export function similarSourceId(item) {
 
 function tmdbOf(entry) {
   const ids = (entry && (entry.ProviderIds || entry.providerIds)) || {};
-  return ids.Tmdb || ids.tmdb || null;
+  const raw = ids.Tmdb || ids.tmdb || null;
+  if (raw == null) return null;
+  const cleaned = String(raw).trim().replace(/^tmdb:/i, '');
+  return cleaned || null;
+}
+
+function imdbOf(entry) {
+  const ids = (entry && (entry.ProviderIds || entry.providerIds)) || {};
+  const raw = ids.Imdb || ids.imdb || null;
+  if (raw == null) return null;
+  const cleaned = String(raw).trim();
+  return cleaned || null;
 }
 
 const OLD_EPISODE_DAYS = 120;
@@ -50,6 +61,24 @@ export function tmdbSeed(item, series) {
   const isTv = item.Type === 'Episode' || item.Type === 'Series';
   const name = (source && source.Name) || item.SeriesName || item.Name || '';
   return { tmdbId: String(tmdbId), mediaType: isTv ? 'tv' : 'movie', query: name };
+}
+
+// Broader seed for /Jellio/search/suggestions: prefers TMDB id, falls back to
+// IMDB id or title so items missing ProviderIds.Tmdb still get TMDB virtual recs.
+export function suggestionSeed(item, series) {
+  if (!item) return null;
+  const isTv = item.Type === 'Episode' || item.Type === 'Series';
+  const source = item.Type === 'Episode' ? series : item;
+  const tmdbId = tmdbOf(source);
+  const imdbId = imdbOf(source);
+  const query = ((source && source.Name) || (isTv ? item.SeriesName : item.Name) || '').trim();
+  if (!tmdbId && !imdbId && !query) return null;
+  return {
+    tmdbId: tmdbId,
+    imdbId: imdbId,
+    mediaType: isTv ? 'tv' : 'movie',
+    query: query,
+  };
 }
 
 // The items of the "similar" row of a suggestions answer, in TMDB order

@@ -59,6 +59,9 @@ public class SearchSuggestionsController(
         [FromQuery] Guid? userId = null,
         [FromQuery] bool enableVirtual = true,
         [FromQuery] string? excludeIds = null,
+        [FromQuery] string? imdbId = null,
+        [FromQuery] bool excludePlayed = false,
+        [FromQuery] bool excludeSelf = false,
         CancellationToken cancellationToken = default)
     {
         var targetUserId = userId.HasValue && userId.Value != Guid.Empty
@@ -73,12 +76,15 @@ public class SearchSuggestionsController(
         }
 
         var trimmedQuery = query?.Trim();
-        if (string.IsNullOrWhiteSpace(trimmedQuery) && (!tmdbId.HasValue || string.IsNullOrWhiteSpace(mediaType)))
+        var trimmedImdb = imdbId?.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedQuery)
+            && (!tmdbId.HasValue || string.IsNullOrWhiteSpace(mediaType))
+            && string.IsNullOrWhiteSpace(trimmedImdb))
         {
             return new SuggestionsResponse(null, []);
         }
 
-        var cacheKey = $"{trimmedQuery?.ToLowerInvariant()}|{tmdbId}|{mediaType}|{enableVirtual}|{excludeIds}";
+        var cacheKey = $"{user.Id:N}|{trimmedQuery?.ToLowerInvariant()}|{tmdbId}|{trimmedImdb?.ToLowerInvariant()}|{mediaType?.ToLowerInvariant()}|{enableVirtual}|{excludeIds}|{excludePlayed}|{excludeSelf}";
         if (ResponseCache.TryGetValue(cacheKey, out var cached) && DateTime.UtcNow - cached.At < TimeSpan.FromHours(6))
         {
             return cached.Response;
@@ -101,21 +107,43 @@ public class SearchSuggestionsController(
 
         // Case 1: tmdbId and mediaType provided
         int? targetTmdbId = tmdbId;
-        var targetMediaType = mediaType?.ToLowerInvariant();
+        var targetMediaType = mediaType?.Trim().ToLowerInvariant();
+        if (targetMediaType == "series")
+        {
+            targetMediaType = "tv";
+        }
 
         TmdbItemResult? topSearchHit = null;
 
-        // If tmdbId or mediaType not provided, resolve via TMDB search/multi
+        // Resolve via IMDB external id when TMDB id is absent
+        if (!targetTmdbId.HasValue && !string.IsNullOrWhiteSpace(trimmedImdb))
+        {
+            var imdbHit = await FindByImdbAsync(client, queryKeyParam, trimmedImdb, targetMediaType, cancellationToken).ConfigureAwait(false);
+            if (imdbHit != null)
+            {
+                targetTmdbId = imdbHit.Id;
+                targetMediaType = imdbHit.MediaType?.ToLowerInvariant() ?? targetMediaType;
+                matchedTitle = imdbHit.Title ?? imdbHit.Name;
+            }
+        }
+
+        // If tmdbId or mediaType still not provided, resolve via TMDB search
         if (!targetTmdbId.HasValue || string.IsNullOrWhiteSpace(targetMediaType))
         {
             if (!string.IsNullOrWhiteSpace(trimmedQuery))
             {
-                var searchHit = await SearchMultiAsync(client, queryKeyParam, trimmedQuery, cancellationToken).ConfigureAwait(false);
+                var searchHit = targetMediaType is "movie" or "tv"
+                    ? await SearchByMediaTypeAsync(client, queryKeyParam, targetMediaType, trimmedQuery, cancellationToken).ConfigureAwait(false)
+                    : await SearchMultiAsync(client, queryKeyParam, trimmedQuery, cancellationToken).ConfigureAwait(false);
                 if (searchHit != null)
                 {
                     targetTmdbId = searchHit.Id;
-                    targetMediaType = searchHit.MediaType?.ToLowerInvariant();
-                    topSearchHit = searchHit;
+                    targetMediaType = searchHit.MediaType?.ToLowerInvariant() ?? targetMediaType;
+                    if (!excludeSelf)
+                    {
+                        topSearchHit = searchHit;
+                    }
+
                     matchedTitle = searchHit.Title ?? searchHit.Name;
                 }
             }
@@ -131,10 +159,21 @@ public class SearchSuggestionsController(
                 {
                     matchedTitle ??= details.Title ?? details.Name;
 
+                    var similarExcluded = new HashSet<string>(excluded, StringComparer.OrdinalIgnoreCase);
+                    if (excludeSelf || tmdbId.HasValue || !string.IsNullOrWhiteSpace(trimmedImdb))
+                    {
+                        var selfId = targetTmdbId.Value.ToString(CultureInfo.InvariantCulture);
+                        similarExcluded.Add(selfId);
+                        similarExcluded.Add($"{targetMediaType}:{selfId}");
+                        var selfVirtual = GenreCache.GenerateDeterministicId(targetMediaType, selfId);
+                        similarExcluded.Add(selfVirtual.ToString("N"));
+                        similarExcluded.Add(selfVirtual.ToString("D"));
+                    }
+
                     var candidateItems = new List<TmdbItemResult>();
 
                     // Include the top search/multi match itself if not excluded
-                    if (topSearchHit != null && !IsExcluded(topSearchHit.Id, targetMediaType, excluded))
+                    if (topSearchHit != null && !IsExcluded(topSearchHit.Id, targetMediaType, similarExcluded))
                     {
                         candidateItems.Add(topSearchHit);
                     }
@@ -157,14 +196,80 @@ public class SearchSuggestionsController(
                         }
                     }
 
-                    var similarRow = ResolveTmdbCandidates(
+                    var seenTmdb = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var similarRow = new List<BaseItemDto>(ResolveTmdbCandidates(
                         candidateItems,
                         index,
                         user,
                         enableVirtual,
-                        excluded,
+                        excludePlayed,
+                        similarExcluded,
                         usedIds,
-                        dtoOptions);
+                        seenTmdb,
+                        dtoOptions,
+                        RowSize));
+
+                    // New or niche titles often have sparse or empty TMDB recommendations/similar lists.
+                    // Top up from TMDB genre discovery so virtual items still fill the row.
+                    if (enableVirtual && similarRow.Count < RowSize)
+                    {
+                        var genreIds = (details.Genres ?? [])
+                            .Where(g => g.Id > 0)
+                            .Select(g => g.Id)
+                            .Distinct()
+                            .ToList();
+
+                        if (genreIds.Count > 0)
+                        {
+                            var topGenres = genreIds.Take(2).ToList();
+                            var discoverCandidates = await FetchDiscoverByGenresAsync(
+                                client,
+                                queryKeyParam,
+                                targetMediaType,
+                                topGenres,
+                                cancellationToken).ConfigureAwait(false);
+
+                            if (discoverCandidates.Count > 0)
+                            {
+                                similarRow.AddRange(ResolveTmdbCandidates(
+                                    discoverCandidates,
+                                    index,
+                                    user,
+                                    enableVirtual,
+                                    excludePlayed,
+                                    similarExcluded,
+                                    usedIds,
+                                    seenTmdb,
+                                    dtoOptions,
+                                    RowSize - similarRow.Count));
+                            }
+
+                            if (similarRow.Count < RowSize && topGenres.Count >= 2)
+                            {
+                                var broadCandidates = await FetchDiscoverByGenresAsync(
+                                    client,
+                                    queryKeyParam,
+                                    targetMediaType,
+                                    [topGenres[0]],
+                                    cancellationToken).ConfigureAwait(false);
+
+                                if (broadCandidates.Count > 0)
+                                {
+                                    similarRow.AddRange(ResolveTmdbCandidates(
+                                        broadCandidates,
+                                        index,
+                                        user,
+                                        enableVirtual,
+                                        excludePlayed,
+                                        similarExcluded,
+                                        usedIds,
+                                        seenTmdb,
+                                        dtoOptions,
+                                        RowSize - similarRow.Count));
+                                }
+                            }
+                        }
+                    }
 
                     if (similarRow.Count > 0)
                     {
@@ -260,14 +365,18 @@ public class SearchSuggestionsController(
                         .Where(w => w.MediaType is "movie" or "tv")
                         .ToList();
 
+                    var seenTmdb = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     var similarRow = ResolveTmdbCandidates(
                         allWorks,
                         index,
                         user,
                         enableVirtual,
+                        excludePlayed,
                         excluded,
                         usedIds,
-                        dtoOptions);
+                        seenTmdb,
+                        dtoOptions,
+                        RowSize);
 
                     if (similarRow.Count > 0)
                     {
@@ -284,12 +393,16 @@ public class SearchSuggestionsController(
         }
 
         var response = new SuggestionsResponse(matchedTitle, rows);
-        if (ResponseCache.Count > 500)
+        if (rows.Count > 0)
         {
-            ResponseCache.Clear();
+            if (ResponseCache.Count > 500)
+            {
+                ResponseCache.Clear();
+            }
+
+            ResponseCache[cacheKey] = (DateTime.UtcNow, response);
         }
 
-        ResponseCache[cacheKey] = (DateTime.UtcNow, response);
         return response;
     }
 
@@ -298,13 +411,21 @@ public class SearchSuggestionsController(
         Dictionary<string, Guid> index,
         User user,
         bool enableVirtual,
+        bool excludePlayed,
         HashSet<string> excluded,
         HashSet<Guid> usedIds,
-        DtoOptions dtoOptions)
+        HashSet<string> seenTmdb,
+        DtoOptions dtoOptions,
+        int maxCount)
     {
-        var localItems = new List<BaseItem>();
-        var virtualItems = new List<BaseItemDto>();
-        var seenTmdb = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (maxCount <= 0)
+        {
+            return Array.Empty<BaseItemDto>();
+        }
+
+        var orderedEntries = new List<(BaseItem? Local, BaseItemDto? Virtual)>();
+        var localBatch = new List<BaseItem>();
+        var nonLocalCount = 0;
 
         foreach (var c in candidates)
         {
@@ -326,19 +447,26 @@ public class SearchSuggestionsController(
                 continue;
             }
 
+            var resolvedLocally = false;
             if (index.TryGetValue(tmdbKey, out var localId))
             {
                 var local = libraryManager.GetItemById(localId);
-                if (local != null && local.IsVisible(user) && !IsItemExcluded(local, excluded) && usedIds.Add(local.Id))
+                if (local != null)
                 {
-                    localItems.Add(local);
-                    if (localItems.Count + virtualItems.Count >= RowSize)
+                    resolvedLocally = true;
+                    if (local.IsVisible(user) && !IsItemExcluded(local, excluded) && usedIds.Add(local.Id))
                     {
-                        break;
+                        orderedEntries.Add((local, null));
+                        localBatch.Add(local);
+                        if (!excludePlayed && orderedEntries.Count >= maxCount)
+                        {
+                            break;
+                        }
                     }
                 }
             }
-            else if (enableVirtual)
+
+            if (!resolvedLocally && enableVirtual)
             {
                 var title = c.Title ?? c.Name;
                 var dateStr = isMovie ? c.ReleaseDate : c.FirstAirDate;
@@ -357,8 +485,9 @@ public class SearchSuggestionsController(
 
                 if (vDto != null && !excluded.Contains(vDto.Id.ToString("N")) && usedIds.Add(vDto.Id))
                 {
-                    virtualItems.Add(vDto);
-                    if (localItems.Count + virtualItems.Count >= RowSize)
+                    orderedEntries.Add((null, vDto));
+                    nonLocalCount++;
+                    if (nonLocalCount >= maxCount || (!excludePlayed && orderedEntries.Count >= maxCount))
                     {
                         break;
                     }
@@ -366,14 +495,63 @@ public class SearchSuggestionsController(
             }
         }
 
-        var result = new List<BaseItemDto>();
-        if (localItems.Count > 0)
+        var localDtosById = new Dictionary<Guid, BaseItemDto>();
+        if (localBatch.Count > 0)
         {
-            result.AddRange(dtoService.GetBaseItemDtosCompat(localItems, dtoOptions, user, logger));
+            foreach (var dto in dtoService.GetBaseItemDtosCompat(localBatch, dtoOptions, user, logger))
+            {
+                localDtosById[dto.Id] = dto;
+            }
         }
 
-        result.AddRange(virtualItems);
-        return result.Take(RowSize).ToList();
+        // Preserve TMDB relevance order so library and virtual titles stay interleaved,
+        // and skip finished library titles when excludePlayed is requested.
+        var result = new List<BaseItemDto>(Math.Min(maxCount, orderedEntries.Count));
+        foreach (var entry in orderedEntries)
+        {
+            if (result.Count >= maxCount)
+            {
+                break;
+            }
+
+            if (entry.Local != null)
+            {
+                if (!localDtosById.TryGetValue(entry.Local.Id, out var dto))
+                {
+                    continue;
+                }
+
+                if (excludePlayed && IsFinishedForUser(dto))
+                {
+                    continue;
+                }
+
+                result.Add(dto);
+            }
+            else if (entry.Virtual != null)
+            {
+                result.Add(entry.Virtual);
+            }
+        }
+
+        return result;
+    }
+
+    private static bool IsFinishedForUser(BaseItemDto dto)
+    {
+        if (dto.UserData?.Played != true)
+        {
+            return false;
+        }
+
+        var position = dto.UserData.PlaybackPositionTicks;
+        if (position <= 0)
+        {
+            return true;
+        }
+
+        var runtime = dto.RunTimeTicks ?? 0;
+        return runtime > 0 && position >= runtime * 0.9;
     }
 
     private void ApplyLocalFallback(
@@ -551,6 +729,129 @@ public class SearchSuggestionsController(
         return path + separator + queryKeyParam.TrimStart('&');
     }
 
+    internal static void ClearCachesForTests()
+    {
+        ResponseCache.Clear();
+        _tmdbIndex = null;
+    }
+
+    private async Task<TmdbItemResult?> FindByImdbAsync(
+        HttpClient client,
+        string queryKeyParam,
+        string imdbId,
+        string? preferredMediaType,
+        CancellationToken ct)
+    {
+        try
+        {
+            var path = AppendTmdbAuth($"find/{Uri.EscapeDataString(imdbId)}?external_source=imdb_id", queryKeyParam);
+            var found = await GetJsonAsync<TmdbFindResponse>(client, path, ct).ConfigureAwait(false);
+            if (found == null)
+            {
+                return null;
+            }
+
+            if (preferredMediaType == "tv")
+            {
+                var tv = found.TvResults?.FirstOrDefault(r => r.Id > 0);
+                if (tv != null)
+                {
+                    tv.MediaType = "tv";
+                    return tv;
+                }
+            }
+
+            var movie = found.MovieResults?.FirstOrDefault(r => r.Id > 0);
+            if (movie != null)
+            {
+                movie.MediaType = "movie";
+                return movie;
+            }
+
+            var fallbackTv = found.TvResults?.FirstOrDefault(r => r.Id > 0);
+            if (fallbackTv != null)
+            {
+                fallbackTv.MediaType = "tv";
+                return fallbackTv;
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            logger.LogDebug(ex, "Search suggestions: TMDB find failed for {ImdbId}", imdbId);
+            return null;
+        }
+    }
+
+    private async Task<TmdbItemResult?> SearchByMediaTypeAsync(
+        HttpClient client,
+        string queryKeyParam,
+        string mediaType,
+        string query,
+        CancellationToken ct)
+    {
+        try
+        {
+            var path = AppendTmdbAuth($"search/{mediaType}?include_adult=false&query={Uri.EscapeDataString(query)}", queryKeyParam);
+            var search = await GetJsonAsync<TmdbMultiSearchResponse>(client, path, ct).ConfigureAwait(false);
+            var hit = search?.Results?.FirstOrDefault(r => r.Id > 0);
+            if (hit != null)
+            {
+                hit.MediaType = mediaType;
+            }
+
+            return hit;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            logger.LogDebug(ex, "Search suggestions: TMDB search/{MediaType} failed for {Query}", mediaType, query);
+            return null;
+        }
+    }
+
+    private async Task<IReadOnlyList<TmdbItemResult>> FetchDiscoverByGenresAsync(
+        HttpClient client,
+        string queryKeyParam,
+        string kind,
+        IReadOnlyList<int> genreIds,
+        CancellationToken ct)
+    {
+        if (genreIds.Count == 0)
+        {
+            return Array.Empty<TmdbItemResult>();
+        }
+
+        try
+        {
+            var today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var dateFilter = kind == "movie"
+                ? $"primary_release_date.lte={today}"
+                : $"first_air_date.lte={today}";
+            var withGenres = string.Join(',', genreIds);
+            var path = AppendTmdbAuth(
+                $"discover/{kind}?include_adult=false&sort_by=popularity.desc&with_genres={withGenres}&{dateFilter}&page=1",
+                queryKeyParam);
+            var discover = await GetJsonAsync<TmdbMultiSearchResponse>(client, path, ct).ConfigureAwait(false);
+            if (discover?.Results == null || discover.Results.Count == 0)
+            {
+                return Array.Empty<TmdbItemResult>();
+            }
+
+            foreach (var item in discover.Results)
+            {
+                item.MediaType ??= kind;
+            }
+
+            return discover.Results;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            logger.LogDebug(ex, "Search suggestions: TMDB discover/{Kind} failed for genres {Genres}", kind, string.Join(',', genreIds));
+            return Array.Empty<TmdbItemResult>();
+        }
+    }
+
     private async Task<TmdbItemResult?> SearchMultiAsync(
         HttpClient client,
         string queryKeyParam,
@@ -665,6 +966,15 @@ public class SearchSuggestionsController(
         public List<TmdbItemResult>? Results { get; set; }
     }
 
+    private sealed class TmdbFindResponse
+    {
+        [JsonPropertyName("movie_results")]
+        public List<TmdbItemResult>? MovieResults { get; set; }
+
+        [JsonPropertyName("tv_results")]
+        public List<TmdbItemResult>? TvResults { get; set; }
+    }
+
     private sealed class TmdbItemResult
     {
         [JsonPropertyName("id")]
@@ -742,6 +1052,9 @@ public class SearchSuggestionsController(
 
     private class TmdbNamedItem
     {
+        [JsonPropertyName("id")]
+        public int Id { get; set; }
+
         [JsonPropertyName("name")]
         public string? Name { get; set; }
     }

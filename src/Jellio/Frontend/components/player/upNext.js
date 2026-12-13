@@ -32,7 +32,7 @@ import { playHash, rememberedSourceId, sourceAudioLanguages } from '../streamPic
 import { preferredAudioIndex } from '../playPrefetch.js';
 import { t } from '../../runtime/i18n.js';
 import { recPosterUrl } from '../endScreenRecsRow.js';
-import { RECS_LIMIT, createRecsPreloader, pickRecommendations, similarRowItems, similarSourceId, tmdbSeed } from '../../runtime/endScreenRecs.js';
+import { RECS_LIMIT, createRecsPreloader, pickRecommendations, similarRowItems, similarSourceId, suggestionSeed } from '../../runtime/endScreenRecs.js';
 
 export function wireUpNext(deps, live) {
   const {
@@ -287,23 +287,28 @@ export function wireUpNext(deps, live) {
   }
 
   // TMDB recommendations first (they include titles outside the library),
-  // Jellyfin's Similar when that gives nothing. Silent when both do.
+  // topped up with Jellyfin's Similar when TMDB returns fewer than RECS_LIMIT.
   async function fetchRecommendations(item, series) {
-    const seed = tmdbSeed(item, series);
+    const seed = suggestionSeed(item, series);
+    let tmdbPicked = [];
     if (seed) {
       const exclude = [item.Id, item.SeriesId].filter(Boolean);
       const answer = await getSearchSuggestions(seed.query, {
         tmdbId: seed.tmdbId,
+        imdbId: seed.imdbId,
         mediaType: seed.mediaType,
         enableVirtual: true,
+        excludePlayed: true,
+        excludeSelf: true,
         excludeIds: exclude,
       }).catch(function () { return null; });
-      const picked = pickRecommendations(similarRowItems(answer), item, RECS_LIMIT);
-      if (picked.length) return picked;
+      tmdbPicked = pickRecommendations(similarRowItems(answer), item, RECS_LIMIT);
+      if (tmdbPicked.length >= RECS_LIMIT) return tmdbPicked;
     }
     const sourceId = similarSourceId(item);
-    if (!sourceId) return [];
-    return pickRecommendations(await getSimilarItems(sourceId, RECS_LIMIT + 6), item, RECS_LIMIT);
+    if (!sourceId) return tmdbPicked;
+    const localSimilar = await getSimilarItems(sourceId, RECS_LIMIT + 6).catch(function () { return []; });
+    return pickRecommendations(tmdbPicked.concat(localSimilar || []), item, RECS_LIMIT);
   }
 
   // Runs during playback; the end screen only picks up the result.
