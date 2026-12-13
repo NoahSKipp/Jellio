@@ -5,6 +5,22 @@ export { shouldShowChangelogNotification, hasSeenLatestChangelog, markLatestChan
 // LATEST_BIG_CHANGELOG_VERSION in runtime/changelogState.js.
 export const CHANGELOG_RELEASES = [
   {
+    "version": "1.122.1",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.122.1",
+    "summary": "Faster Home rows and TMDB virtual titles in end-screen recommendations.",
+    "highlights": [
+      {
+        "title": "Faster Home Loading",
+        "description": "Top Picks, the Holiday / Seasonal row, and What Others Are Watching now load eagerly with Home instead of waiting until you scroll to the bottom, and the TMDB seasonal lookup runs faster."
+      },
+      {
+        "title": "TMDB Virtual Picks in More Like This",
+        "description": "The end-screen More like this row now includes TMDB virtual titles even for brand-new releases with sparse TMDB recommendations, keeps library and virtual picks interleaved in TMDB order, and stops watched library titles from crowding out virtual picks."
+      }
+    ]
+  },
+  {
     "version": "1.122.0",
     "title": "What's New in Jellio",
     "subtitle": "Version 1.122.0",
