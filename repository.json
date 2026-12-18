@@ -8,6 +8,14 @@
     "owner": "NoahSKipp",
     "versions": [
       {
+        "changelog": "## [1.122.2] - 2026-12-18\n\n### 🐛 Bug Fixes\n\n- *(detail)* Stop clipping top of current episode highlight frame\n\n### 📚 Documentation\n\n- *(changelog)* Add What's New entry for 1.122.2\n",
+        "checksum": "4032df9e49a9c10c53562058d6b0c35c",
+        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.122.2/jellio_1.122.2.0.zip",
+        "targetAbi": "10.11.11.0",
+        "timestamp": "2026-12-18T17:17:17Z",
+        "version": "1.122.2"
+      },
+      {
         "changelog": "## [1.122.1] - 2026-12-13\n\n### 🐛 Bug Fixes\n\n- *(player)* Include TMDB virtual items in end-screen More like this\n\n### 📚 Documentation\n\n- *(changelog)* File the Ani-Sync notes under 1.122.0\n- *(changelog)* Add What's New entry for 1.122.1\n\n### ⚡ Performance\n\n- *(home)* Eagerly load Top Picks, Seasonal, and What Others Are Watching and speed up TMDB seasonal discovery\n",
         "checksum": "43fa08b84b026f639015fe0e7d4bb83e",
         "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.122.1/jellio_1.122.1.0.zip",
@@ -238,14 +246,6 @@
         "targetAbi": "10.11.11.0",
         "timestamp": "2026-11-11T13:55:55Z",
         "version": "1.110.0"
-      },
-      {
-        "changelog": "## [1.109.1] - 2026-11-11\n\n### 🐛 Bug Fixes\n\n- *(offline)* Cache the page and the scripts of the first visit so an offline start works\n- *(offline)* Load the screens that work offline while still online\n- *(syncplay)* Open Jellyfin's WebSocket with ApiKey so servers without legacy auth accept it\n- *(syncplay)* Install the WebSocket ApiKey fix before anything opens a socket\n- *(player)* Open a title while in a group whose queue is not known yet, and wire the media session after its state exists\n\n### 📚 Documentation\n\n- Add 1.109.1 release notes to What's New changelog\n",
-        "checksum": "cfa2b8f249d1e8690081a633023cff61",
-        "sourceUrl": "https://github.com/NoahSKipp/Jellio/releases/download/1.109.1/jellio_1.109.1.0.zip",
-        "targetAbi": "10.11.11.0",
-        "timestamp": "2026-11-11T02:28:21Z",
-        "version": "1.109.1"
       }
     ]
   }
