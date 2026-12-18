@@ -3185,7 +3185,8 @@
   display: flex;
   gap: clamp(12px, 1.4vw, 20px);
   overflow-x: auto;
-  padding: 0 var(--jellio-safe-gutter) 0.5em;
+  /* Room for the current-episode ring and focus outline, which overflow-x would clip. */
+  padding: 6px var(--jellio-safe-gutter) 0.5em;
   scrollbar-width: none;
 }
 
