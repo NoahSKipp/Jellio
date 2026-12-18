@@ -5,6 +5,18 @@ export { shouldShowChangelogNotification, hasSeenLatestChangelog, markLatestChan
 // LATEST_BIG_CHANGELOG_VERSION in runtime/changelogState.js.
 export const CHANGELOG_RELEASES = [
   {
+    "version": "1.122.2",
+    "title": "What's New in Jellio",
+    "subtitle": "Version 1.122.2",
+    "summary": "The current episode frame in the episode row is no longer clipped at the top.",
+    "highlights": [
+      {
+        "title": "Episode Highlight Frame Fixed",
+        "description": "Added top clearance to the episode row so the current-episode frame and keyboard focus outline are no longer clipped along the top edge."
+      }
+    ]
+  },
+  {
     "version": "1.122.1",
     "title": "What's New in Jellio",
     "subtitle": "Version 1.122.1",
